@@ -1,0 +1,12 @@
+# NSGo build output and dev cache
+dist/
+.nsgo/
+
+# Local screenshots / evidence
+*.png
+
+# Go
+*.test
+*.out
+
+/br.com.bruno.dingfy
