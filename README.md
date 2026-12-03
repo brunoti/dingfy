@@ -10,16 +10,16 @@
 
 **Every ntfy message, right where you need it — in your macOS menu bar.**
 
-Dingfy is a small native menu-bar app that listens to an [ntfy.sh](https://ntfy.sh) topic and shows a macOS notification for each new message. Click the bell for a live panel with the latest message, connection status and a running counter. No Dock icon, no clutter.
+Dingfy is a small native menu-bar app that listens to [ntfy](https://ntfy.sh) topics across any number of servers and shows a macOS notification for each new message. Click the bell for a live panel with the latest message, connection status and a running counter. No Dock icon, no clutter.
 
 ## Why Dingfy
 
 - **Nothing to babysit.** It polls quietly in the background and respects ntfy.sh's public rate limit.
 - **Actually native.** A real status item and an anchored panel that follows macOS light and dark appearance, with system fonts.
 - **One glance is enough.** The bell carries the total count; the panel carries per-topic counts and the latest message.
-- **Many topics, one request.** Add as many ntfy topics as you like; Dingfy subscribes to all of them in a single poll, staying under ntfy.sh's rate limit.
-- **Works with private topics.** Sign in with an ntfy access token or username/password, and check the login before saving.
-- **Yours to configure.** Change the server, topics, credentials and launch-at-login in Settings. Preferences persist locally.
+- **Many hosts, many topics, one request per host.** Add any number of ntfy servers, each with its own topics; Dingfy subscribes to a host's topics in a single poll, staying under public rate limits.
+- **Works with private topics.** Each host has its own login: an ntfy access token or username/password, with a per-host **Check login** button.
+- **Yours to configure.** Add and remove hosts, edit their topics and credentials, and set launch-at-login in Settings. Preferences persist locally.
 
 ## Screenshots
 
@@ -46,17 +46,17 @@ Requirements: macOS 14+, Go 1.27.3+ and [NSGo](https://github.com/nsgo-dev/nsgo)
 ## Using it
 
 1. Open **Settings…** from the tray menu.
-2. Set your ntfy server (default `https://ntfy.sh`) and one topic per line (default `dingfy-test`).
-3. For protected topics, tap **Auth** to cycle None → Token → Basic, enter the credentials, then press **Check login** to verify them.
+2. Each host card has a server URL (default `https://ntfy.sh`) and one topic per line (default `dingfy-test`). Use **+ Add host** for more servers and **Remove** to drop one.
+3. For protected topics, tap **Auth** to cycle None → Token → Basic, enter that host's credentials, then press **Check login** to verify them.
 4. Press **Save**. Publish to a topic — `curl -d "hello" https://ntfy.sh/dingfy-test` — and the bell count, panel and notification update together.
 
-Click a topic in the panel to see its last message. Right-click the bell for **Open Dingfy**, each topic, **Settings…** and **Quit Dingfy**. The panel closes when it loses focus.
+Click a topic in the panel to see its last message; with several hosts, each topic shows its server. Right-click the bell for **Open Dingfy**, each subscription, **Settings…** and **Quit Dingfy**. The panel closes when it loses focus.
 
 Credentials are stored in the app's local storage, masked in the UI and never logged. They are not stored in the system keychain.
 
 ### Polling and rate limits
 
-Dingfy uses ntfy.sh's one-shot JSON endpoint every 30 seconds, staying under the public 60-requests-per-5-minutes limit. On HTTP 429 it waits for the server's `Retry-After` value. Changing the server or topic resets the counter and starts a fresh baseline so old messages are not replayed.
+Dingfy uses ntfy's one-shot JSON endpoint every 30 seconds per host, staying well under the public 60-requests-per-5-minutes limit. On HTTP 429 that host waits for the server's `Retry-After` value while the others keep polling. Changing any host, topic or credential resets the counters and starts a fresh baseline so old messages are not replayed. Settings from earlier single-server versions are migrated automatically.
 
 ## Development
 

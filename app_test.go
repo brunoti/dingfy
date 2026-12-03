@@ -33,20 +33,68 @@ func TestAuthHeader(t *testing.T) {
 	}
 }
 
-func TestSameConfig(t *testing.T) {
-	a := Config{Server: "https://ntfy.sh", Topics: []string{"a", "b"}}
-	b := Config{Server: "https://ntfy.sh", Topics: []string{"a", "b"}}
+func TestStateKeysSeparateHosts(t *testing.T) {
+	resetStates(Config{Hosts: []Host{
+		{Server: "https://a.example", Topics: []string{"alerts"}},
+		{Server: "https://b.example", Topics: []string{"alerts"}},
+	}})
+	a, b := stateKey("https://a.example", "alerts"), stateKey("https://b.example", "alerts")
+	recordMessage(a, "A", "one", "07:00:00")
+	recordMessage(b, "B", "two", "07:00:01")
+	if s := stateOf(a); s.Count != 1 || s.Title != "A" {
+		t.Fatalf("host a state = %+v", s)
+	}
+	if s := stateOf(b); s.Count != 1 || s.Body != "two" {
+		t.Fatalf("host b state = %+v", s)
+	}
+	if server, topic := splitKey(a); server != "https://a.example" || topic != "alerts" {
+		t.Fatalf("splitKey = %q, %q", server, topic)
+	}
+}
+
+func TestDecodeConfigMigratesOldFormats(t *testing.T) {
+	cases := []struct{ raw, server, topic string }{
+		{`{"hosts":[{"server":"https://x.example","topics":["t"],"auth":{"mode":"token","token":"tk"}}]}`, "https://x.example", "t"},
+		{`{"server":"https://y.example","topics":["old"],"auth":{"mode":"none"}}`, "https://y.example", "old"},
+	}
+	for _, c := range cases {
+		got, ok := decodeConfig(c.raw)
+		if !ok || len(got.Hosts) != 1 {
+			t.Fatalf("decodeConfig(%s) = %+v, %v", c.raw, got, ok)
+		}
+		if got.Hosts[0].Server != c.server || got.Hosts[0].Topics[0] != c.topic {
+			t.Fatalf("migrated host = %+v, want %s/%s", got.Hosts[0], c.server, c.topic)
+		}
+	}
+	if _, ok := decodeConfig(`{}`); ok {
+		t.Fatal("empty config should not be accepted")
+	}
+}
+
+func TestSameConfigHosts(t *testing.T) {
+	a := Config{Hosts: []Host{
+		{Server: "https://ntfy.sh", Topics: []string{"a", "b"}},
+		{Server: "https://x.example", Topics: []string{"c"}},
+	}}
+	b := Config{Hosts: []Host{
+		{Server: "https://ntfy.sh", Topics: []string{"a", "b"}},
+		{Server: "https://x.example", Topics: []string{"c"}},
+	}}
 	if !sameConfig(a, b) {
 		t.Fatal("identical configs should compare equal")
 	}
-	b.Topics = []string{"a", "c"}
+	b.Hosts[1].Auth = Auth{Mode: "token", Token: "tk_x"}
 	if sameConfig(a, b) {
-		t.Fatal("topic change should be detected")
+		t.Fatal("per-host auth change should be detected")
 	}
-	b.Topics = []string{"a", "b"}
-	b.Auth = Auth{Mode: "token", Token: "tk_x"}
+	b.Hosts[1].Auth = Auth{}
+	b.Hosts[1].Topics = []string{"d"}
 	if sameConfig(a, b) {
-		t.Fatal("auth change should be detected")
+		t.Fatal("per-host topic change should be detected")
+	}
+	b.Hosts = b.Hosts[:1]
+	if sameConfig(a, b) {
+		t.Fatal("added or removed host should be detected")
 	}
 }
 
@@ -66,26 +114,53 @@ func TestFetchOnceMultipleTopicsWithToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	c := Config{
+	h := Host{
 		Server: server.URL,
 		Topics: []string{"alpha", "beta"},
 		Auth:   Auth{Mode: "token", Token: "tk_test"},
 	}
-	res := fetchOnce(server.Client(), c, "last-1")
+	res := fetchOnce(server.Client(), h, "last-1")
 	if res.err != nil || res.status != 200 {
 		t.Fatalf("fetchOnce error=%v status=%d", res.err, res.status)
 	}
 	if len(res.messages) != 2 {
 		t.Fatalf("got %d messages, want 2", len(res.messages))
 	}
-	resetStates(c.Topics)
-	recordMessage("alpha", "A", "one", "07:00:00")
-	recordMessage("beta", "B", "two", "07:00:01")
-	if s := stateOf("alpha"); s.Count != 1 || s.Title != "A" {
+	resetStates(Config{Hosts: []Host{h}})
+	recordMessage(stateKey(h.Server, "alpha"), "A", "one", "07:00:00")
+	recordMessage(stateKey(h.Server, "beta"), "B", "two", "07:00:01")
+	if s := stateOf(stateKey(h.Server, "alpha")); s.Count != 1 || s.Title != "A" {
 		t.Fatalf("alpha state = %+v", s)
 	}
-	if s := stateOf("beta"); s.Count != 1 || s.Body != "two" {
+	if s := stateOf(stateKey(h.Server, "beta")); s.Count != 1 || s.Body != "two" {
 		t.Fatalf("beta state = %+v", s)
+	}
+}
+
+func TestFetchOnceMultipleHostsUseOwnAuth(t *testing.T) {
+	seen := map[string]string{}
+	newHost := func(name, wantAuth string) (*httptest.Server, Host) {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen[name] = r.Header.Get("Authorization")
+			if r.URL.Path != "/alerts/json" {
+				t.Errorf("%s path = %q", name, r.URL.Path)
+			}
+			fmt.Fprintln(w, `{"id":"m1","event":"message","topic":"alerts","title":"T","message":"body"}`)
+		}))
+		return s, Host{Server: s.URL, Topics: []string{"alerts"}, Auth: Auth{Mode: "token", Token: wantAuth}}
+	}
+	s1, h1 := newHost("one", "tk_one")
+	s2, h2 := newHost("two", "tk_two")
+	defer s1.Close()
+	defer s2.Close()
+
+	for _, h := range []Host{h1, h2} {
+		if res := fetchOnce((&http.Client{}), h, "latest"); res.err != nil || res.status != 200 {
+			t.Fatalf("fetchOnce(%s) = %+v", h.Server, res)
+		}
+	}
+	if seen["one"] != "Bearer tk_one" || seen["two"] != "Bearer tk_two" {
+		t.Fatalf("credentials leaked across hosts: %+v", seen)
 	}
 }
 
@@ -100,13 +175,30 @@ func TestFetchOnceRejectsBadLoginAndHonoursRetryAfter(t *testing.T) {
 	}))
 	defer server.Close()
 
-	base := Config{Server: server.URL, Topics: []string{"t"}, Auth: Auth{Mode: "token", Token: "bad"}}
-	if res := fetchOnce(server.Client(), base, ""); res.status != http.StatusUnauthorized {
+	h := Host{Server: server.URL, Topics: []string{"t"}, Auth: Auth{Mode: "token", Token: "bad"}}
+	if res := fetchOnce(server.Client(), h, ""); res.status != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", res.status)
 	}
-	base.Auth = Auth{Mode: "none"}
-	res := fetchOnce(server.Client(), base, "")
+	h.Auth = Auth{Mode: "none"}
+	res := fetchOnce(server.Client(), h, "")
 	if res.status != http.StatusTooManyRequests || res.retryAfter != 7*time.Second {
 		t.Fatalf("429 result = %+v", res)
+	}
+}
+
+func TestCursorsAndFirstKey(t *testing.T) {
+	c := Config{Hosts: []Host{
+		{Server: "https://a.example", Topics: []string{"x"}},
+		{Server: "https://b.example", Topics: []string{"y"}},
+	}}
+	if key := firstKey(c); key != "https://a.example|x" {
+		t.Fatalf("firstKey = %q", key)
+	}
+	cursors := newCursors(c)
+	if len(cursors) != 2 || !cursors[firstKey(c)].first {
+		t.Fatalf("cursors = %+v", cursors)
+	}
+	if got := shortHost("https://a.example/path"); got != "a.example" {
+		t.Fatalf("shortHost = %q", got)
 	}
 }
