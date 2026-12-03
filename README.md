@@ -16,8 +16,10 @@ Dingfy is a small native menu-bar app that listens to an [ntfy.sh](https://ntfy.
 
 - **Nothing to babysit.** It polls quietly in the background and respects ntfy.sh's public rate limit.
 - **Actually native.** A real status item and an anchored panel that follows macOS light and dark appearance, with system fonts.
-- **One glance is enough.** The bell carries the message count; the panel carries the detail.
-- **Yours to configure.** Change the server, the topic, and launch-at-login in Settings. Preferences persist locally.
+- **One glance is enough.** The bell carries the total count; the panel carries per-topic counts and the latest message.
+- **Many topics, one request.** Add as many ntfy topics as you like; Dingfy subscribes to all of them in a single poll, staying under ntfy.sh's rate limit.
+- **Works with private topics.** Sign in with an ntfy access token or username/password, and check the login before saving.
+- **Yours to configure.** Change the server, topics, credentials and launch-at-login in Settings. Preferences persist locally.
 
 ## Screenshots
 
@@ -44,10 +46,13 @@ Requirements: macOS 14+, Go 1.27.3+ and [NSGo](https://github.com/nsgo-dev/nsgo)
 ## Using it
 
 1. Open **Settings…** from the tray menu.
-2. Set your ntfy server (default `https://ntfy.sh`) and topic (default `dingfy-test`), then press **Save**.
-3. Publish to that topic — `curl -d "hello" https://ntfy.sh/dingfy-test` — and the bell count, panel and notification update together.
+2. Set your ntfy server (default `https://ntfy.sh`) and one topic per line (default `dingfy-test`).
+3. For protected topics, tap **Auth** to cycle None → Token → Basic, enter the credentials, then press **Check login** to verify them.
+4. Press **Save**. Publish to a topic — `curl -d "hello" https://ntfy.sh/dingfy-test` — and the bell count, panel and notification update together.
 
-Right-click the bell for **Open Dingfy**, **Copy topic**, **Settings…** and **Quit Dingfy**. Click it for the panel; the panel closes when it loses focus.
+Click a topic in the panel to see its last message. Right-click the bell for **Open Dingfy**, each topic, **Settings…** and **Quit Dingfy**. The panel closes when it loses focus.
+
+Credentials are stored in the app's local storage, masked in the UI and never logged. They are not stored in the system keychain.
 
 ### Polling and rate limits
 
