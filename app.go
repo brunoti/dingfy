@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo"
-	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
 const (
@@ -63,7 +63,7 @@ func App(app *core.Scope) {
 	retries := core.NewSignal(app, 0)
 
 	panel := desktop.OpenPanel(app, desktop.PanelOptions{
-		Width: 320, Height: 452, HideOnBlur: true,
+		Width: 320, Height: 452, HideOnBlur: true, Transparent: true,
 	}, func(cx *core.Scope) core.Node {
 		return Panel(cx, cfg, count, status, lastTitle, lastBody, lastTime, updated, retries)
 	})
@@ -94,6 +94,7 @@ func App(app *core.Scope) {
 
 // TrayIcon draws the bell and the unread count in the menu bar.
 func TrayIcon(cx *core.Scope, count *core.Signal[int]) core.Node {
+	colors := ui.ColorsOf(cx)
 	return core.View{Class: "flex-row items-center justify-center gap-1 h-full", Children: []core.Node{
 		core.Icon{SVG: lucide.Bell(), StyleFunc: func() core.Style {
 			c := core.RGB(0x000000)
@@ -102,58 +103,70 @@ func TrayIcon(cx *core.Scope, count *core.Signal[int]) core.Node {
 			}
 			return core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: c}
 		}},
-		core.Text{Class: "text-xs font-semibold text-black dark:text-white",
+		core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-xs font-semibold ",
 			ContentFunc: func() string { return fmt.Sprint(count.Get()) }},
 	}}
 }
 
 // Panel is the CodexBar-like card that opens under the menu-bar icon.
 func Panel(cx *core.Scope, cfg *core.Signal[Config], count *core.Signal[int], status, lastTitle, lastBody, lastTime, updated *core.Signal[string], retries *core.Signal[int]) core.Node {
-	return core.View{Class: "flex-1 p-4 gap-3 bg-white dark:bg-neutral-900", Children: []core.Node{
-		core.View{Class: "flex-row items-center gap-2", Children: []core.Node{
-			core.Text{Class: "text-base font-semibold text-neutral-900 dark:text-white", Content: "Dingfy"},
-			core.View{Class: "flex-1"},
-			core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", ContentFunc: func() string { return "● " + status.Get() }},
-		}},
-		core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", ContentFunc: func() string {
-			c := cfg.Get()
-			return c.Server + "/" + c.Topic
-		}},
-		divider(),
-		core.View{Class: "flex-row items-baseline", Children: []core.Node{
-			core.Text{Class: "text-3xl font-semibold text-neutral-900 dark:text-white", ContentFunc: func() string { return fmt.Sprint(count.Get()) }},
-			core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400 ml-2", Content: "messages since launch"},
-		}},
-		core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", ContentFunc: func() string { return updated.Get() }},
-		divider(),
-		core.Text{Class: "text-xs font-semibold uppercase text-neutral-500 dark:text-neutral-400", Content: "Last message"},
-		core.Text{Class: "text-sm font-semibold text-neutral-900 dark:text-white", ContentFunc: func() string { return lastTitle.Get() }},
-		core.Text{Class: "text-sm text-neutral-600 dark:text-neutral-300", ContentFunc: func() string { return lastBody.Get() }},
-		core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", ContentFunc: func() string { return lastTime.Get() }},
-		divider(),
-		core.View{Class: "flex-row justify-between", Children: []core.Node{
-			core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", Content: "Status"},
-			core.Text{Class: "text-xs text-neutral-900 dark:text-white", ContentFunc: func() string { return status.Get() }},
-		}},
-		core.View{Class: "flex-row justify-between", Children: []core.Node{
-			core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", Content: "Retries"},
-			core.Text{Class: "text-xs text-neutral-900 dark:text-white", ContentFunc: func() string { return fmt.Sprint(retries.Get()) }},
-		}},
-		core.View{Class: "flex-1"},
-		base.Button{
-			Label: "Send test notification",
-			Class: "w-full px-3 py-2 rounded-lg bg-blue-500 active:bg-blue-600",
-			OnPress: func(core.PressEvent) {
-				cx.ShowNotification(core.Notification{ID: "dingfy-test", Title: "Dingfy", Body: "Hello from Dingfy!"}, nil)
-				status.Set("Test notification sent")
-			},
-			Children: []core.Node{core.Text{Class: "text-sm text-white", Content: "Send test notification"}},
+	colors := ui.ColorsOf(cx)
+	return core.View{
+		Class: "flex-1 p-4 gap-3",
+		IOS:   core.IOSViewProps{BackdropMaterial: core.BackdropThick},
+		Style: core.Style{
+			Background:      ui.Alpha(colors.Surface(), 0.82),
+			CornerRadius:    12,
+			BackdropFilters: []core.Filter{core.Blur(24)},
+			Shadows: []core.BoxShadow{{
+				Offset: core.Point{Y: 4}, Blur: 18, Color: core.RGBA(0x000000, 0.35),
+			}},
 		},
-	}}
+		Children: []core.Node{
+			core.View{Class: "flex-row items-center gap-2", Children: []core.Node{
+				core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-base font-semibold ", Content: "Dingfy"},
+				core.View{Class: "flex-1"},
+				core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", ContentFunc: func() string { return "● " + status.Get() }},
+			}},
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", ContentFunc: func() string {
+				c := cfg.Get()
+				return c.Server + "/" + c.Topic
+			}},
+			divider(),
+			core.View{Class: "flex-row items-baseline", Children: []core.Node{
+				core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-3xl font-semibold ", ContentFunc: func() string { return fmt.Sprint(count.Get()) }},
+				core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs ml-2", Content: "messages since launch"},
+			}},
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", ContentFunc: func() string { return updated.Get() }},
+			divider(),
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs font-semibold uppercase", Content: "Last message"},
+			core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-sm font-semibold ", ContentFunc: func() string { return lastTitle.Get() }},
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-sm", ContentFunc: func() string { return lastBody.Get() }},
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", ContentFunc: func() string { return lastTime.Get() }},
+			divider(),
+			core.View{Class: "flex-row justify-between", Children: []core.Node{
+				core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "Status"},
+				core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-xs ", ContentFunc: func() string { return status.Get() }},
+			}},
+			core.View{Class: "flex-row justify-between", Children: []core.Node{
+				core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "Retries"},
+				core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-xs ", ContentFunc: func() string { return fmt.Sprint(retries.Get()) }},
+			}},
+			core.View{Class: "flex-1"},
+			ui.Button{
+				Text:    "Send test notification",
+				Variant: ui.ButtonPrimary,
+				Style:   core.Style{Width: core.Pct(100)},
+				OnPress: func() {
+					cx.ShowNotification(core.Notification{ID: "dingfy-test", Title: "Dingfy", Body: "Hello from Dingfy!"}, nil)
+					status.Set("Test notification sent")
+				},
+			},
+		}}
 }
 
 func divider() core.Node {
-	return core.View{Class: "h-px bg-neutral-200 dark:bg-neutral-700"}
+	return core.View{Class: "h-px bg-neutral-200 bg-neutral-700"}
 }
 
 // poll reads ntfy's one-shot JSON endpoint every thirty seconds — ntfy.sh
@@ -247,42 +260,40 @@ func openSettings(app *core.Scope, cfg *core.Signal[Config]) {
 		Title: "Dingfy Settings", Width: 420, Height: 330, Key: "dingfy-settings",
 		Constraints: desktop.WindowConstraints{NoResize: true, NoMinimize: true},
 	}, func(cx *core.Scope) core.Node {
-		return core.View{Class: "flex-1 p-5 gap-3 bg-white dark:bg-neutral-900", Children: []core.Node{
-			core.Text{Class: "text-lg font-semibold text-neutral-900 dark:text-white", Content: "Settings"},
+		colors := ui.ColorsOf(cx)
+		return core.View{Class: "flex-1 p-5 gap-3", Children: []core.Node{
+			core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-lg font-semibold ", Content: "Settings"},
 
-			core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", Content: "ntfy server"},
-			base.Input{
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "ntfy server"},
+			ui.Input{
 				Value:    func() string { return server.Get() },
 				OnChange: func(s string) { server.Set(s) },
-				Class:    "px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-sm text-neutral-900 dark:text-white",
 			},
 
-			core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", Content: "topic"},
-			base.Input{
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "topic"},
+			ui.Input{
 				Value:    func() string { return topic.Get() },
 				OnChange: func(s string) { topic.Set(s) },
-				Class:    "px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-sm text-neutral-900 dark:text-white",
 			},
 
 			core.View{Class: "flex-row items-center justify-between", Children: []core.Node{
-				core.Text{Class: "text-sm text-neutral-700 dark:text-neutral-300", Content: "Launch at login"},
-				base.Switch{
+				core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-sm", Content: "Launch at login"},
+				ui.Switch{
 					Checked: login.Get,
 					OnChange: func(on bool) {
 						login.Set(on)
 						desktop.SetLaunchAtLogin(cx, on)
 					},
-					Class:      "w-10 h-6 rounded-full bg-neutral-300 checked:bg-blue-500",
-					ThumbClass: "size-5 m-0.5 rounded-full bg-white",
 				},
 			}},
 
-			core.Text{Class: "text-xs text-neutral-500 dark:text-neutral-400", ContentFunc: func() string { return note.Get() }},
+			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", ContentFunc: func() string { return note.Get() }},
 			core.View{Class: "flex-1"},
-			base.Button{
-				Label: "Save",
-				Class: "w-full px-3 py-2 rounded-lg bg-blue-500 active:bg-blue-600",
-				OnPress: func(core.PressEvent) {
+			ui.Button{
+				Text:    "Save",
+				Variant: ui.ButtonPrimary,
+				Style:   core.Style{Width: core.Pct(100)},
+				OnPress: func() {
 					next := Config{
 						Server: strings.TrimSpace(server.GetUntracked()),
 						Topic:  strings.TrimSpace(topic.GetUntracked()),
@@ -299,7 +310,6 @@ func openSettings(app *core.Scope, cfg *core.Signal[Config]) {
 					cfg.Set(next)
 					note.Set("Saved — listening on " + next.Topic)
 				},
-				Children: []core.Node{core.Text{Class: "text-sm text-white", Content: "Save"}},
 			},
 		}}
 	})
