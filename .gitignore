@@ -2,8 +2,8 @@
 dist/
 .nsgo/
 
-# Local screenshots / evidence
-*.png
+# Local screenshots at the repo root (docs/screenshots are tracked)
+/*.png
 
 # Go
 *.test

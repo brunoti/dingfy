@@ -1,40 +1,66 @@
 # Dingfy
 
-A tiny native macOS menu-bar app that listens to an [ntfy.sh](https://ntfy.sh) topic and shows a notification for every message. Built with [NSGo](https://github.com/nsgo-dev/nsgo) in Go.
+[![Build](https://github.com/brunoti/dingfy/actions/workflows/build.yml/badge.svg)](https://github.com/brunoti/dingfy/actions/workflows/build.yml)
+[![Release](https://github.com/brunoti/dingfy/actions/workflows/release.yml/badge.svg)](https://github.com/brunoti/dingfy/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-The bell lives in the menu bar. Click it for a panel anchored below the icon; right-click for Settings, Copy topic and Quit. The panel follows macOS light/dark appearance automatically and uses native system fonts.
+<p align="center">
+  <img src="docs/screenshots/panel.png" alt="Dingfy panel showing a live ntfy inbox" width="320">
+</p>
 
-## Features
+**Every ntfy message, right where you need it — in your macOS menu bar.**
 
-- Menu-bar status item with a bell and a live message counter.
-- Anchored panel with last message, title, time, connection status and retries.
-- Native macOS notifications for each new message.
-- Settings window: ntfy server, topic and launch-at-login, persisted locally.
-- Polling every 30 seconds to stay within ntfy.sh's public rate limit (60 requests / 5 min); `Retry-After` is respected on HTTP 429.
-- No Dock icon.
+Dingfy is a small native menu-bar app that listens to an [ntfy.sh](https://ntfy.sh) topic and shows a macOS notification for each new message. Click the bell for a live panel with the latest message, connection status and a running counter. No Dock icon, no clutter.
 
-## Requirements
+## Why Dingfy
 
-- macOS 14+
-- Go 1.27.3+
-- NSGo 0.4.0 (`brew install nsgo-dev/tap/nsgo`)
+- **Nothing to babysit.** It polls quietly in the background and respects ntfy.sh's public rate limit.
+- **Actually native.** A real status item and an anchored panel that follows macOS light and dark appearance, with system fonts.
+- **One glance is enough.** The bell carries the message count; the panel carries the detail.
+- **Yours to configure.** Change the server, the topic, and launch-at-login in Settings. Preferences persist locally.
 
-## Build
+## Screenshots
+
+| Panel | Settings |
+| :---: | :---: |
+| <img src="docs/screenshots/panel.png" alt="Dingfy panel" width="300"> | <img src="docs/screenshots/settings.png" alt="Dingfy settings" width="300"> |
+
+## Install
+
+Download the latest macOS arm64 build from [Releases](https://github.com/brunoti/dingfy/releases), unzip it, and move `Dingfy.app` to your Applications folder.
+
+Build it yourself:
 
 ```sh
+brew install nsgo-dev/tap/nsgo
+git clone https://github.com/brunoti/dingfy.git
+cd dingfy
 nsgo build -target macos_arm64 -installers=false
-open dist/dingfy-0.1.0-macos_arm64/Dingfy.app
+open dist/*/Dingfy.app
 ```
 
-For development with hot reload:
+Requirements: macOS 14+, Go 1.27.3+ and [NSGo](https://github.com/nsgo-dev/nsgo) 0.4.0.
+
+## Using it
+
+1. Open **Settings…** from the tray menu.
+2. Set your ntfy server (default `https://ntfy.sh`) and topic (default `dingfy-test`), then press **Save**.
+3. Publish to that topic — `curl -d "hello" https://ntfy.sh/dingfy-test` — and the bell count, panel and notification update together.
+
+Right-click the bell for **Open Dingfy**, **Copy topic**, **Settings…** and **Quit Dingfy**. Click it for the panel; the panel closes when it loses focus.
+
+### Polling and rate limits
+
+Dingfy uses ntfy.sh's one-shot JSON endpoint every 30 seconds, staying under the public 60-requests-per-5-minutes limit. On HTTP 429 it waits for the server's `Retry-After` value. Changing the server or topic resets the counter and starts a fresh baseline so old messages are not replayed.
+
+## Development
 
 ```sh
-nsgo dev
+go build ./...            # verify the Go sources
+nsgo dev                  # run with hot reload
 ```
 
-## Configuration
-
-Use **Settings…** in the tray menu. Defaults are `https://ntfy.sh` and topic `dingfy-test`. Values are stored in the app's native storage. Changing the server or topic resets the counter and starts a fresh baseline so old messages are not replayed.
+Every push to `main` runs the [build workflow](.github/workflows/build.yml) and uploads the app bundle as an artifact. Pushing a `v*` tag runs the [release workflow](.github/workflows/release.yml), which builds, zips and publishes a GitHub release automatically.
 
 ## License
 

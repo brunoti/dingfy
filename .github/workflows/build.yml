@@ -1,0 +1,35 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: Build macOS (arm64)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install NSGo
+        run: brew install nsgo-dev/tap/nsgo
+
+      - name: Verify Go sources
+        run: go build ./...
+
+      - name: Build the app
+        run: nsgo build -target macos_arm64 -installers=false
+
+      - name: Upload app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dingfy-macos-arm64
+          path: dist/*/Dingfy.app
+          if-no-files-found: error

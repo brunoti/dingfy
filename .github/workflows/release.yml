@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: Release macOS (arm64)
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install NSGo
+        run: brew install nsgo-dev/tap/nsgo
+
+      - name: Verify Go sources
+        run: go build ./...
+
+      - name: Build the app
+        run: nsgo build -target macos_arm64 -installers=false
+
+      - name: Package the app
+        run: |
+          APP="$(find dist -type d -name Dingfy.app | head -n 1)"
+          test -n "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" Dingfy-macos-arm64.zip
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Dingfy-macos-arm64.zip \
+            --title "Dingfy $GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag
