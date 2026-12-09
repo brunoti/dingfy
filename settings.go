@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -44,8 +43,8 @@ func (d *hostDraft) config() Host {
 }
 
 // openSettings edits hosts, their topics, per-host login and launch-at-login.
-func openSettings(app *core.Scope, cfg *core.Signal[Config], selected *core.Signal[string]) {
-	current := cfg.GetUntracked()
+func openSettings(app *core.Scope, m *model) {
+	current := m.cfg.GetUntracked()
 	drafts := make([]*hostDraft, 0, len(current.Hosts))
 	for _, h := range current.Hosts {
 		drafts = append(drafts, newHostDraft(app, h))
@@ -53,7 +52,7 @@ func openSettings(app *core.Scope, cfg *core.Signal[Config], selected *core.Sign
 	version := core.NewSignal(app, 0)
 	note := core.NewSignal(app, "")
 	login := core.NewSignal(app, false)
-	desktop.LaunchAtLogin(app, login.Set)
+	m.launchAtLogin(app, login.Set)
 
 	changed := func() { app.Post(func() { version.Set(version.GetUntracked() + 1) }) }
 	addHost := func() {
@@ -73,7 +72,7 @@ func openSettings(app *core.Scope, cfg *core.Signal[Config], selected *core.Sign
 			note.Set("Add a topic before checking login")
 			return
 		}
-		res := fetchOnce(&http.Client{Timeout: 8 * time.Second}, h, "latest")
+		res := fetchOnce(m.client, h, "latest")
 		switch {
 		case res.err != nil:
 			note.Set("Cannot reach " + shortHost(h.Server) + ": " + res.err.Error())
@@ -96,9 +95,7 @@ func openSettings(app *core.Scope, cfg *core.Signal[Config], selected *core.Sign
 			next = append(next, h)
 			topics += len(h.Topics)
 		}
-		saveConfig(app, Config{Hosts: next})
-		cfg.Set(Config{Hosts: next})
-		setString(app, selected, firstKey(Config{Hosts: next}))
+		m.applyConfig(Config{Hosts: next})
 		note.Set("Saved · " + strconv.Itoa(len(next)) + " hosts, " + strconv.Itoa(topics) + " topics")
 	}
 
@@ -126,7 +123,7 @@ func openSettings(app *core.Scope, cfg *core.Signal[Config], selected *core.Sign
 				core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-sm", Content: "Launch at login"},
 				ui.Switch{Checked: login.Get, OnChange: func(on bool) {
 					login.Set(on)
-					desktop.SetLaunchAtLogin(cx, on)
+					m.setLaunchAtLogin(cx, on)
 				}},
 			}},
 			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", ContentFunc: func() string { return note.Get() }},

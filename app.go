@@ -4,27 +4,64 @@
 package main
 
 import (
+	"net/http"
+	"time"
+
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )
 
-func main() { nsgo.Run(App, nsgo.HideDock()) }
+func main() { nsgo.Run(newApp(defaultDeps()), nsgo.HideDock()) }
 
-// App wires the tray icon, its panel and the ntfy pollers.
-func App(app *core.Scope) {
+// deps are what Dingfy takes from outside: the one HTTP client every ntfy
+// request goes through, the clock and interval the poller keeps time with,
+// and the system's launch-at-login setting. Tests pass in-process fakes.
+type deps struct {
+	client           *http.Client
+	clock            core.Clock
+	interval         time.Duration
+	launchAtLogin    func(*core.Scope, func(bool))
+	setLaunchAtLogin func(*core.Scope, bool)
+}
+
+// defaultDeps are the running app's: a client with a 10 s timeout, the
+// system clock, a 30 s poll interval and the system's login items.
+func defaultDeps() deps {
+	return deps{
+		client:           &http.Client{Timeout: 10 * time.Second},
+		clock:            core.SystemClock{},
+		interval:         30 * time.Second,
+		launchAtLogin:    desktop.LaunchAtLogin,
+		setLaunchAtLogin: desktop.SetLaunchAtLogin,
+	}
+}
+
+// newApp is the app's function for nsgo.Run, on d.
+func newApp(d deps) func(*core.Scope) {
+	return func(app *core.Scope) { start(app, d) }
+}
+
+// start wires the tray icon, its panel and the ntfy poller on d and returns
+// the model they share.
+func start(app *core.Scope, d deps) *model {
 	desktop.SetShutdownMode(app, desktop.ShutdownOnExplicit)
 
-	cfg := core.NewSignalFunc(app, loadConfig(app), nil)
-	selected := core.NewSignal(app, firstKey(cfg.GetUntracked()))
-	status := core.NewSignal(app, "Connecting…")
-	revision := core.NewSignal(app, 0)
-	count := core.NewSignal(app, 0)
-	updated := core.NewSignal(app, "Waiting for first message")
-	retries := core.NewSignal(app, 0)
+	cfg := loadConfig(app)
+	m := &model{
+		deps:     d,
+		app:      app,
+		cfg:      core.NewSignalFunc(app, cfg, nil),
+		selected: core.NewSignal(app, firstKey(cfg)),
+		status:   core.NewSignal(app, "Connecting…"),
+		retries:  core.NewSignal(app, 0),
+		count:    core.NewSignal(app, 0),
+		revision: core.NewSignal(app, 0),
+		updated:  core.NewSignal(app, "Waiting for first message"),
+	}
+	m.panel = openPanel(app, m)
+	m.tray = newTray(app, m)
 
-	panel := openPanel(app, cfg, selected, revision, count, status, updated, retries)
-	newTray(app, cfg, selected, count, status, panel)
-
-	go poll(app, cfg, selected, revision, count, status, updated, retries)
+	poll(m)
+	return m
 }

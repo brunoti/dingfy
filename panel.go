@@ -12,16 +12,17 @@ import (
 )
 
 // openPanel opens the popover that hosts Panel.
-func openPanel(app *core.Scope, cfg *core.Signal[Config], selected *core.Signal[string], revision *core.Signal[int], count *core.Signal[int], status, updated *core.Signal[string], retries *core.Signal[int]) *desktop.Window {
+func openPanel(app *core.Scope, m *model) *desktop.Window {
 	return desktop.OpenPanel(app, desktop.PanelOptions{
 		Width: 360, Height: 580, HideOnBlur: true, Transparent: true,
 	}, func(cx *core.Scope) core.Node {
-		return Panel(cx, cfg, selected, revision, count, status, updated, retries)
+		return Panel(cx, m)
 	})
 }
 
 // Panel is the native popover anchored to the menu-bar icon.
-func Panel(cx *core.Scope, cfg *core.Signal[Config], selected *core.Signal[string], revision *core.Signal[int], count *core.Signal[int], status, updated *core.Signal[string], retries *core.Signal[int]) core.Node {
+func Panel(cx *core.Scope, m *model) core.Node {
+	cfg, selected, revision, status, updated, retries := m.cfg, m.selected, m.revision, m.status, m.updated, m.retries
 	colors := ui.ColorsOf(cx)
 	c := cfg.Get()
 	rows := []core.Node{}
