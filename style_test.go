@@ -1,9 +1,13 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,8 +24,11 @@ import (
 //
 // The scan's rules, precisely:
 //
-//   - Colour (AC-18): no core.RGB or core.RGBA call in any non-test file
-//     (Q-7: no theme file, so no literal anywhere), and no Tailwind colour
+//   - Colour (AC-18): no core.RGB, core.RGBA or core.Color colour
+//     conversion/value in any non-test file (AST-checked in any position,
+//     call or value; core.Color used purely as a type is not a colour
+//     literal), no hex colour literal inside such a use, no arbitrary-
+//     value class (bg-[#fff] and the like), and no Tailwind colour
 //     class: a bg-, text-, border-, from-, to-, via-, ring-, divide-,
 //     outline-, fill- or stroke- token carrying a palette shade
 //     (-neutral-200, -red-500, ...) or naming white, black, transparent,
@@ -49,6 +56,7 @@ func TestStyle(t *testing.T) {
 		}{
 			{"a core.RGB or core.RGBA literal", regexp.MustCompile(`core\.RGBA?\s*\(`)},
 			{"a Tailwind colour class with a palette shade", regexp.MustCompile(`\b(bg|text|border|from|to|via|ring|divide|outline|fill|stroke)-[a-z]+-\d{2,3}\b`)},
+			{"an arbitrary-value Tailwind class (bg-[#fff] and the like)", regexp.MustCompile(`\b(bg|text|border|from|to|via|ring|divide|outline|fill|stroke|p|m|gap)-\[`)},
 			{"a bare Tailwind colour class (bg-white, text-black and the like)", regexp.MustCompile(`\b(bg|text|border)-(white|black|transparent|current|inherit)\b`)},
 		}
 		for _, f := range styleGoFiles(t, false) {
@@ -58,6 +66,7 @@ func TestStyle(t *testing.T) {
 					t.Errorf("%s holds %s: %q", f, r.what, styleAround(src, loc[0]))
 				}
 			}
+			styleASTColourScan(t, f, src)
 		}
 	})
 
@@ -84,7 +93,7 @@ func TestStyle(t *testing.T) {
 	})
 
 	t.Run("DING-1.AC-10: Given the panel and Settings in each auth mode, then every text is 12, 13 or 15 pt (ui.TypeCaption, ui.TypeBody or ui.TypeLabel, ui.TypeTitle)", func(t *testing.T) {
-		types := []core.Style{ui.TypeCaption, ui.TypeBody, ui.TypeLabel, ui.TypeTitle}
+		types := []core.Style{ui.TypeCaption, ui.TypeCaption.Merge(core.Style{FontWeight: ui.Medium}), ui.TypeBody, ui.TypeLabel, ui.TypeTitle}
 		check := func(what string, root *nsgotest.View) {
 			t.Helper()
 			texts := styleWalkTexts(root, true)
@@ -96,11 +105,21 @@ func TestStyle(t *testing.T) {
 				// Headless Settings texts record no line height (0):
 				// the size is the type, as settings_test.go's AC-10
 				// walk reads it. Where a line height is recorded it
-				// must be the type's, as the panel's are.
+				// must be the type's, as the panel's are. Weight too,
+				// resolved as settings_test.go does: unset (0) is
+				// core.FontWeightNormal on both sides.
+				weight := st.Font.Weight
+				if weight == 0 {
+					weight = core.FontWeightNormal
+				}
 				if !slices.ContainsFunc(types, func(ty core.Style) bool {
-					return st.Font.Size == ty.FontSize && (st.LineHeight == 0 || st.LineHeight == ty.LineHeight)
+					tyWeight := ty.FontWeight
+					if tyWeight == 0 {
+						tyWeight = core.FontWeightNormal
+					}
+					return st.Font.Size == ty.FontSize && weight == tyWeight && (st.LineHeight == 0 || st.LineHeight == ty.LineHeight)
 				}) {
-					t.Errorf("%s: %q is %v pt on a %v pt line, want ui.TypeCaption (12 pt), ui.TypeBody or ui.TypeLabel (13 pt) or ui.TypeTitle (15 pt)", what, tx.text, st.Font.Size, st.LineHeight)
+					t.Errorf("%s: %q is %v pt at weight %v on a %v pt line, want ui.TypeCaption (12 pt, normal or medium), ui.TypeBody or ui.TypeLabel (13 pt) or ui.TypeTitle (15 pt) at that type's weight", what, tx.text, st.Font.Size, weight, st.LineHeight)
 				}
 			}
 		}
@@ -386,4 +405,89 @@ func styleWalkTexts(root *nsgotest.View, inputs bool) []styleText {
 		}
 	}
 	return out
+}
+
+// styleASTColourScan AST-checks src (one non-test file) for colour
+// literals the regex scan misses: any core.RGB/core.RGBA use in any
+// position (call or value), any core.Color conversion or value use
+// (core.Color purely as a type exempt), and any hex integer literal
+// inside such a use (0x112233, 0x11_22_33, ...).
+func styleASTColourScan(t *testing.T, name, src string) {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, name, src, 0)
+	if err != nil {
+		t.Errorf("%s does not parse for the AST colour scan: %v", name, err)
+		return
+	}
+	pkg := "core"
+	for _, imp := range file.Imports {
+		p, _ := strconv.Unquote(imp.Path.Value)
+		if p != "github.com/nsgo-dev/nsgo/core" {
+			continue
+		}
+		if imp.Name != nil {
+			pkg = imp.Name.Name
+		}
+	}
+	isColourSel := func(sel *ast.SelectorExpr) bool {
+		id, ok := sel.X.(*ast.Ident)
+		return ok && id.Name == pkg && (sel.Sel.Name == "RGB" || sel.Sel.Name == "RGBA" || sel.Sel.Name == "Color")
+	}
+	var stack []ast.Node
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if sel, ok := n.(*ast.SelectorExpr); ok && isColourSel(sel) {
+			flag := sel.Sel.Name != "Color" // RGB/RGBA are never types
+			if sel.Sel.Name == "Color" && len(stack) > 0 {
+				switch p := stack[len(stack)-1].(type) {
+				case *ast.CallExpr:
+					flag = p.Fun == sel // conversion core.Color(...)
+				case *ast.Field, *ast.ArrayType, *ast.MapType, *ast.StarExpr, *ast.ChanType, *ast.TypeAssertExpr:
+					flag = false // a type use, not a colour value
+				case *ast.ValueSpec:
+					flag = p.Type != sel
+				case *ast.TypeSpec, *ast.CompositeLit:
+					flag = false
+				default:
+					flag = true // value position
+				}
+				if len(stack) > 1 {
+					if _, isParen := stack[len(stack)-1].(*ast.ParenExpr); isParen {
+						flag = true
+					}
+				}
+			}
+			if flag {
+				t.Errorf("%s holds a %s.%s colour literal/value at %s, want a ui.ColorsOf palette colour (AC-18)", name, pkg, sel.Sel.Name, fset.Position(sel.Pos()))
+			}
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && isColourSel(sel) {
+				ast.Inspect(call, func(m ast.Node) bool {
+					if lit, ok := m.(*ast.BasicLit); ok && lit.Kind == token.INT && isHexLit(lit.Value) {
+						t.Errorf("%s holds hex colour literal %s at %s inside %s.%s(...), want no colour literal (AC-18)", name, lit.Value, fset.Position(lit.Pos()), pkg, sel.Sel.Name)
+					}
+					return true
+				})
+			}
+		}
+		stack = append(stack, n)
+		return true
+	})
+}
+
+// isHexLit reports whether a Go integer literal is hexadecimal.
+func isHexLit(s string) bool {
+	if len(s) < 3 || s[0] != '0' {
+		return false
+	}
+	switch s[1] {
+	case 'x', 'X':
+		return true
+	}
+	return false
 }
