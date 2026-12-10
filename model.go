@@ -15,14 +15,13 @@ type model struct {
 	// the panel shows.
 	cfg      *core.Signal[Config]
 	selected *core.Signal[string]
-	// status, retries, count and updated are what the poller reports: its
-	// state, the polls that failed, the messages since the config changed
-	// and the last one's time. revision ticks as topic states change.
+	// status, retries and count are what the poller reports: its
+	// state, the polls that failed and the messages since the config
+	// changed. revision ticks as topic states change.
 	status   *core.Signal[string]
 	retries  *core.Signal[int]
 	count    *core.Signal[int]
 	revision *core.Signal[int]
-	updated  *core.Signal[string]
 	panel    *desktop.Window
 	tray     *desktop.Tray
 }

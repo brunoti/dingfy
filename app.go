@@ -57,7 +57,6 @@ func start(app *core.Scope, d deps) *model {
 		retries:  core.NewSignal(app, 0),
 		count:    core.NewSignal(app, 0),
 		revision: core.NewSignal(app, 0),
-		updated:  core.NewSignal(app, "Waiting for first message"),
 	}
 	applicationMenu(app, m)
 	m.panel = openPanel(app, m)

@@ -98,7 +98,6 @@ func (p *poller) cycle(current Config) {
 			recordMessage(key, title, msg.Message, now)
 			p.total++
 			setInt(m.app, m.count, p.total)
-			setString(m.app, m.updated, "Updated "+now+" · "+topic+" on "+shortHost(h.Server))
 			m.app.Post(func() { m.revision.Set(m.revision.GetUntracked() + 1) })
 			ntTitle := msg.Title
 			if ntTitle == "" {

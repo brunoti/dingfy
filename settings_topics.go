@@ -19,17 +19,16 @@ var boxlessInput = core.Style{
 }
 
 // topicsSection is the Topics section of host i of s: one boxless input
-// row per topic, with the square + and − pair beneath and the host's
-// missing-topic error at the bottom. It builds once for the host it was
-// built for (hostSections rebuilds it as the selected host changes, not
-// as topics are edited), holding the rows as typed in one signal per
-// row, as the legacy editor holds its fields: a row applies through
+// row per topic, with the square + and − pair beneath. The host's
+// missing-topic error shows in the host section (hostErrorNode), not here. It
+// builds once for the host it was built for (hostSections rebuilds it as the
+// selected host changes, not as topics are edited), holding the rows as typed
+// in one signal per row, as the legacy editor holds its fields: a row applies
 // s.updateHost only as its editing ends, on Return or as the focus
 // leaves, with the list normalised by parseTopics, and the rows then
 // show what applied. The row with the focus is the selected row, the
 // one − removes; + appends an empty row and focuses it. Removing the
-// last topic leaves the host topic-less, unapplied, with the
-// missing-topic error below.
+// last topic leaves the host topic-less and unapplied.
 func topicsSection(cx *core.Scope, s *settingsState, i int) core.Node {
 	hosts := s.hosts.GetUntracked()
 	if i < 0 || i >= len(hosts) {
@@ -145,6 +144,5 @@ func topicsSection(cx *core.Scope, s *settingsState, i int) core.Node {
 		rows,
 		addRemoveButtons("Add Topic", "Remove Topic", "add-topic", "remove-topic",
 			onAdd, onRemove, func() bool { return false }),
-		inlineError(cx, func() string { return s.hostError(i) }),
 	}}
 }
