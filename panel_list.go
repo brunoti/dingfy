@@ -1,61 +1,137 @@
 package main
 
 import (
-	"fmt"
+	"slices"
+	"strconv"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// subscriptionsList is the panel's subscription rows, moved out of
-// Panel unchanged: one row per topic with its count, reading the
-// config as it stands when the panel content is built. It returns a
-// column with no fixed height that can shrink, so the panel can give
-// it the room its rows need; U-11 fills it with the selection list.
-func subscriptionsList(cx *core.Scope, m *model) core.Node {
-	cfg, selected, revision := m.cfg, m.selected, m.revision
-	colors := ui.ColorsOf(cx)
-	c := cfg.Get()
-	rows := []core.Node{}
+// panelListRowHeight is a subscription row's height, set on every row so
+// the list's height follows from its row count: ui.List's own row height
+// (ui.RowHeight less 8), which a ui.TypeBody line within the row's padding
+// fits.
+const panelListRowHeight = ui.RowHeight - 8
+
+// panelListEntry is one subscription the list shows: its state key and its
+// label, 'host · topic' when the config has more than one host, else the
+// bare topic.
+type panelListEntry struct{ key, label string }
+
+// panelListEntries returns c's subscriptions in config order.
+func panelListEntries(c Config) []panelListEntry {
+	var out []panelListEntry
 	for _, h := range c.Hosts {
 		for _, t := range h.Topics {
-			key, server := stateKey(h.Server, t), h.Server
 			label := t
 			if len(c.Hosts) > 1 {
-				label = shortHost(server) + " · " + t
+				label = shortHost(h.Server) + " · " + t
 			}
-			rows = append(rows, core.View{
-				Class: "flex-row items-center gap-1",
-				Style: core.Style{CornerRadius: 8, Padding: core.Symmetric(1, 2)},
-				StyleFunc: func() core.Style {
-					if selected.Get() == key {
-						return core.Style{Background: ui.Alpha(colors.Accent(), 0.16)}
-					}
-					return core.Style{}
-				},
-				Children: []core.Node{
-					core.View{Style: core.Style{Width: core.Pt(5), Height: core.Pt(5), CornerRadius: 3}, StyleFunc: func() core.Style {
-						if selected.Get() == key {
-							return core.Style{Background: colors.Accent()}
-						}
-						return core.Style{Background: colors.Faint()}
-					}},
-					ui.Button{Text: label, Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Flex: 1,
-						OnPress: func() { selected.Set(key) }, TestID: "topic-" + key},
-					core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs w-6 text-right", ContentFunc: func() string {
-						revision.Get()
-						return fmt.Sprint(stateOf(key).Count)
-					}},
-				},
-			})
+			out = append(out, panelListEntry{key: stateKey(h.Server, t), label: label})
 		}
 	}
-	if len(rows) == 0 {
-		rows = append(rows, core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "No topics — add one in Settings"})
+	return out
+}
+
+// panelListHeight is the height the list takes for n rows: the rows, which
+// touch as a sidebar's do, within the list's inset; one row's for none,
+// where the empty state shows.
+func panelListHeight(n int) core.Points {
+	return core.Points(max(n, 1))*panelListRowHeight + 2*spaceXS
+}
+
+// subscriptionsList is the panel's subscriptions: a single-selection
+// ui.List with one row per topic, its label and its count right-aligned, in
+// the list's own selected look. The selection is kept in step with
+// m.selected, the one source of the selected key, which the last message
+// reads; a click on a row, or Up and Down while the list has the keyboard,
+// sets it. The list reads m.cfg itself, so an applied config rebuilds it at
+// once, and m.revision for the counts. It is as tall as its rows and
+// shrinks at the panel's height cap, past which only it scrolls.
+func subscriptionsList(cx *core.Scope, m *model) core.Node {
+	colors := ui.ColorsOf(cx)
+	entries := core.NewMemoFunc(cx, func() []panelListEntry { return panelListEntries(m.cfg.Get()) },
+		slices.Equal[[]panelListEntry])
+	entry := func(i int) panelListEntry {
+		if list := entries.Get(); i >= 0 && i < len(list) {
+			return list[i]
+		}
+		return panelListEntry{}
 	}
 
-	return core.View{
-		Style:    core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Gap: core.Points(2)},
-		Children: rows,
+	selection := ui.NewSelection(cx, false)
+	follow := func(key string) {
+		switch {
+		case key == "" && selection.Len() > 0:
+			selection.Clear()
+		case key != "" && (selection.Len() != 1 || !selection.Has(key)):
+			selection.Set(key)
+		}
+	}
+	follow(m.selected.GetUntracked())
+	cx.Effect(func() {
+		key := m.selected.Get()
+		cx.Untrack(func() { follow(key) })
+	})
+
+	// The panel gives the list the keyboard as it opens, so Up and Down
+	// move the selection at once. Nothing before the list in the panel
+	// takes the focus, so the first stop Tab reaches is the list.
+	window := desktop.CurrentWindow(cx)
+	cx.Effect(func() {
+		if !window.Visible() {
+			return
+		}
+		cx.Untrack(func() {
+			if core.FocusedRef(cx) == nil {
+				core.MoveFocus(cx, core.FocusDirNext, false)
+			}
+		})
+	})
+
+	return ui.List{
+		TestID:    "subscriptions",
+		Label:     "Subscriptions",
+		Count:     func() int { return len(entries.Get()) },
+		Key:       func(i int) any { return entry(i).key },
+		RowLabel:  func(i int) string { return entry(i).label },
+		Selection: selection,
+		OnSelectionChange: func(s *ui.Selection) {
+			if keys := s.Keys(); len(keys) == 1 {
+				if key, ok := keys[0].(string); ok {
+					m.selected.Set(key)
+				}
+			}
+		},
+		EstimatedSize: panelListRowHeight,
+		// A cell shows other rows as the list scrolls and as the config
+		// changes: its content follows the row it shows.
+		Row: func(cx *core.Scope, r core.ListRow) core.Node {
+			shown := core.NewMemo(cx, func() panelListEntry { return entry(r.Index()) })
+			return core.Dynamic(func(*core.Scope) core.Node {
+				e := shown.Get()
+				label := bodyText(e.label, colors.Text)
+				label.MaxLines = 1
+				label.Style = label.Style.Merge(ui.FillRest)
+				count := ui.Tabular(captionText("", colors.Muted))
+				count.ContentFunc = func() string {
+					m.revision.Get()
+					return strconv.Itoa(stateOf(e.key).Count)
+				}
+				return core.View{TestID: "topic-" + e.key,
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: spaceSM,
+						FlexGrow: 1, MinWidth: core.Pt(0)},
+					Children: []core.Node{label, count}}
+			})
+		},
+		Empty: core.View{Style: core.Style{Padding: core.Symmetric(spaceXS, spaceSM)}, Children: []core.Node{
+			captionText("No topics — add one in Settings", colors.Muted),
+		}},
+		Style:         core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(panelListHeight(0))},
+		ListStyle:     core.Style{Padding: core.All(spaceXS)},
+		ListStyleFunc: func() core.Style { return core.Style{Height: core.Pt(panelListHeight(len(entries.Get())))} },
+		RowStyle:      core.Style{MinHeight: core.Pt(panelListRowHeight)},
 	}
 }
