@@ -163,6 +163,15 @@ func TestSeams(t *testing.T) {
 			t.Error("found no poller*.go source to check")
 		}
 	})
+
+	t.Run("DING-1.AC-3: Given notifications not yet asked, when Dingfy starts, then it has requested notification permission", func(t *testing.T) {
+		app, _, _ := startDingfy(t, Config{Hosts: []Host{noneHostSeed()}}, func(h *harness) {
+			h.options = append(h.options, func(a *nsgotest.App) { a.NotificationPermission = core.NotificationsNotAsked })
+		})
+		if got := app.NotificationPermission; got != core.NotificationsGranted {
+			t.Errorf("NotificationPermission = %v after start, want granted (permission requested)", got)
+		}
+	})
 }
 
 // seamsParse parses every Go file of the package, tests included, by name.

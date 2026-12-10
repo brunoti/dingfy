@@ -62,6 +62,8 @@ func start(app *core.Scope, d deps) *model {
 	applicationMenu(app, m)
 	m.panel = openPanel(app, m)
 	m.tray = newTray(app, m)
+	// Without asking, macOS never prompts and ShowNotification delivers nothing visible.
+	app.RequestNotificationPermission(nil)
 	poll(m)
 	startCapture(app, m)
 	return m
