@@ -100,10 +100,17 @@ func (p *poller) cycle(current Config) {
 			setInt(m.app, m.count, p.total)
 			setString(m.app, m.updated, "Updated "+now+" · "+topic+" on "+shortHost(h.Server))
 			m.app.Post(func() { m.revision.Set(m.revision.GetUntracked() + 1) })
-			mID, mTitle, mBody, mServer := msg.ID, title, msg.Message, h.Server
+			ntTitle := msg.Title
+			if ntTitle == "" {
+				ntTitle = topic
+				if len(p.active.Hosts) > 1 {
+					ntTitle = shortHost(h.Server) + " · " + topic
+				}
+			}
+			mID, mTitle, mBody, mServer := msg.ID, ntTitle, msg.Message, h.Server
 			m.app.Post(func() {
 				m.app.ShowNotification(core.Notification{
-					ID: "dingfy-" + shaKey(mServer, mID), Title: topic + ": " + mTitle, Body: mBody,
+					ID: "dingfy-" + shaKey(mServer, mID), Title: mTitle, Body: mBody,
 				}, nil)
 			})
 		}
