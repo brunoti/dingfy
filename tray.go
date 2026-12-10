@@ -60,11 +60,18 @@ func trayOptions(m *model) desktop.TrayOptions {
 					})
 				}
 			}
+			// Quit carries no Role: AppKit gives a ⌘Q item (the terminate:
+			// action or the shortcut alone) its standard leading image,
+			// which indents this section's labels and shows a stray glyph.
+			// Checkable makes NSGo set the item's state explicitly off,
+			// which stops AppKit provisioning that image; the shortcut
+			// and the quit are then the app's own, via Quit().
 			return append(items,
 				desktop.MenuItem{Separator: true},
 				desktop.MenuItem{Label: "Settings…", Shortcut: "mod+,",
 					OnSelect: func() { openSettings(m.app, m) }},
-				desktop.MenuItem{Label: "Quit Dingfy", Role: desktop.MenuQuit},
+				desktop.MenuItem{Label: "Quit Dingfy", Shortcut: "mod+q", Checkable: true,
+					OnSelect: func() { m.app.Quit() }},
 			)
 		},
 	}

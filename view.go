@@ -65,8 +65,8 @@ func inlineError(cx *core.Scope, msg func() string) core.Node {
 func addRemoveButtons(addLabel, removeLabel, addTestID, removeTestID string, onAdd, onRemove func(), removeDisabled func() bool) core.Node {
 	square := core.Style{Width: core.Pt(ui.ButtonHeight), Height: core.Pt(ui.ButtonHeight)}
 	return core.View{Class: "flex-row", Style: core.Style{Gap: spaceSM}, Children: []core.Node{
-		ui.Button{Text: "+", Label: addLabel, TestID: addTestID, Variant: ui.ButtonSecondary, Style: square, OnPress: onAdd},
-		ui.Button{Text: "−", Label: removeLabel, TestID: removeTestID, Variant: ui.ButtonSecondary, Style: square,
+		ui.Button{Text: "+", Label: addLabel, TestID: addTestID, Variant: ui.ButtonOutline, Style: square, OnPress: onAdd},
+		ui.Button{Text: "−", Label: removeLabel, TestID: removeTestID, Variant: ui.ButtonOutline, Style: square,
 			Disabled: removeDisabled, OnPress: onRemove},
 	}}
 }

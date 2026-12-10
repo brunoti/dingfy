@@ -115,7 +115,7 @@ func TestTray(t *testing.T) {
 		}
 	})
 
-	t.Run("DING-1.AC-5: Given two hosts, when the status item gets a secondary click, then the menu reads Open Dingfy, one 'host · topic' item per subscription with only the selected one checked, a separator, Settings… with shortcut mod+, and Quit Dingfy with the Quit role", func(t *testing.T) {
+	t.Run("DING-1.AC-5: Given two hosts, when the status item gets a secondary click, then the menu reads Open Dingfy, one 'host · topic' item per subscription with only the selected one checked, a separator, Settings… with shortcut mod+, and Quit Dingfy with shortcut mod+q, an explicit off state and a quit handler; choosing it quits the app", func(t *testing.T) {
 		one := "https://tray-one.example"
 		two := "https://tray-two.example"
 		cfg := Config{Hosts: []Host{
@@ -157,8 +157,27 @@ func TestTray(t *testing.T) {
 		if got := items[5].Shortcut; got != "mod+," {
 			t.Errorf("Settings… has shortcut %q, want %q", got, "mod+,")
 		}
-		if got := items[6].Role; got != desktop.MenuQuit {
-			t.Errorf("Quit Dingfy has role %v, want the Quit role (%v)", got, desktop.MenuQuit)
+		// Quit Dingfy dropped the MenuQuit role: AppKit's standard image
+		// for a ⌘Q item indented this section's labels and showed a stray
+		// glyph. It carries mod+q itself, an explicit off state
+		// (Checkable, unchecked) and its own quit handler instead.
+		if got := items[6].Shortcut; got != "mod+q" {
+			t.Errorf("Quit Dingfy has shortcut %q, want %q", got, "mod+q")
+		}
+		if got := items[6].Role; got != desktop.MenuRoleNone {
+			t.Errorf("Quit Dingfy has role %v, want no role (%v)", got, desktop.MenuRoleNone)
+		}
+		if !items[6].Checkable || items[6].Checked {
+			t.Errorf("Quit Dingfy has Checkable=%v Checked=%v, want an explicit off state (checkable, unchecked)", items[6].Checkable, items[6].Checked)
+		}
+		if !items[6].HasHandler {
+			t.Errorf("Quit Dingfy has no handler, want its own quit handler")
+		}
+		// Probed last: choosing Quit ends the (headless) app.
+		app.ChoosePopup("Quit Dingfy")
+		app.Settle()
+		if app.Quits != 1 {
+			t.Errorf("choosing Quit Dingfy quit the app %d times, want 1", app.Quits)
 		}
 	})
 

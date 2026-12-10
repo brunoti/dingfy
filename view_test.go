@@ -135,7 +135,7 @@ func TestView(t *testing.T) {
 		}
 	})
 
-	t.Run("DING-1.AC-12: Given addRemoveButtons labelled Add Host and Remove Host, then two square buttons render with those accessibility labels and the remove one is disabled while its disabled func returns true", func(t *testing.T) {
+	t.Run("DING-1.AC-12: Given addRemoveButtons labelled Add Host and Remove Host, then two square ui.ButtonOutline buttons render with those accessibility labels and the remove one is disabled while its disabled func returns true", func(t *testing.T) {
 		added, removed := 0, 0
 		render := func(removeDisabled func() bool) *nsgotest.App {
 			return nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -183,6 +183,48 @@ func TestView(t *testing.T) {
 		enabledApp.Press("id:remove-host")
 		if removed != 1 {
 			t.Errorf("remove presses = %d, want 1", removed)
+		}
+		// Both buttons are ui.ButtonOutline: nsgotest exposes no variant,
+		// so pin the source. ButtonSecondary's low-opacity fill washes the
+		// glyph out on the light card, compounded by disabled opacity.
+		fset := token.NewFileSet()
+		src, err := parser.ParseFile(fset, "view.go", nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		variants := []string{}
+		for _, decl := range src.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name.Name != "addRemoveButtons" {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				sel, ok := lit.Type.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Button" {
+					return true
+				}
+				for _, elt := range lit.Elts {
+					kv, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					key, ok := kv.Key.(*ast.Ident)
+					if !ok || key.Name != "Variant" {
+						continue
+					}
+					if vs, ok := kv.Value.(*ast.SelectorExpr); ok {
+						variants = append(variants, vs.Sel.Name)
+					}
+				}
+				return true
+			})
+		}
+		if len(variants) != 2 || variants[0] != "ButtonOutline" || variants[1] != "ButtonOutline" {
+			t.Errorf("addRemoveButtons button variants = %q, want both %q", variants, "ButtonOutline")
 		}
 	})
 }
