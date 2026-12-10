@@ -2,7 +2,10 @@ module br.com.bruno.dingfy
 
 go 1.27.4
 
-require github.com/nsgo-dev/nsgo v0.5.0
+require (
+	github.com/ebitengine/purego v0.11.3
+	github.com/nsgo-dev/nsgo v0.5.0
+)
 
 require (
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
@@ -11,7 +14,6 @@ require (
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
-	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/evanw/esbuild v0.28.2 // indirect
 	github.com/gdamore/encoding v1.0.1 // indirect
 	github.com/gdamore/tcell/v3 v3.6.0 // indirect

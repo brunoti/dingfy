@@ -45,6 +45,7 @@ func newApp(d deps) func(*core.Scope) {
 // start wires the tray icon, its panel and the ntfy poller on d and returns
 // the model they share.
 func start(app *core.Scope, d deps) *model {
+	d = captureDeps(app, d)
 	desktop.SetShutdownMode(app, desktop.ShutdownOnExplicit)
 
 	cfg := loadConfig(app)
@@ -61,7 +62,7 @@ func start(app *core.Scope, d deps) *model {
 	applicationMenu(app, m)
 	m.panel = openPanel(app, m)
 	m.tray = newTray(app, m)
-
 	poll(m)
+	startCapture(app, m)
 	return m
 }

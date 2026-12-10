@@ -10,3 +10,8 @@ dist/
 *.out
 
 /br.com.bruno.dingfy
+
+# Capture runs (tools/capture/capture.sh on the Mac mini)
+out/
+dist-capture/
+capture-home/
