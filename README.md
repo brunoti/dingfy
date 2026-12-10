@@ -42,7 +42,9 @@ nsgo build -target macos_arm64 -installers=false
 open dist/*/Dingfy.app
 ```
 
-Requirements: macOS 14+, Go 1.27.4+ and [NSGo](https://github.com/nsgo-dev/nsgo) 0.5.0.
+### Requirements
+
+macOS 14+, Go 1.27.4+ and [NSGo](https://github.com/nsgo-dev/nsgo) 0.5.0.
 
 ## Using it
 
