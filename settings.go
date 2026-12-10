@@ -1,9 +1,7 @@
 package main
 
 import (
-	"fmt"
-	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -11,180 +9,173 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// hostDraft owns the live fields of one settings card.
-type hostDraft struct {
-	server, topics, mode, token, username, password *core.Signal[string]
-}
-
-func newHostDraft(app *core.Scope, h Host) *hostDraft {
-	return &hostDraft{
-		server:   core.NewSignal(app, h.Server),
-		topics:   core.NewSignal(app, strings.Join(h.Topics, "\n")),
-		mode:     core.NewSignal(app, h.Auth.Mode),
-		token:    core.NewSignal(app, h.Auth.Token),
-		username: core.NewSignal(app, h.Auth.Username),
-		password: core.NewSignal(app, h.Auth.Password),
-	}
-}
-
-func (d *hostDraft) config() Host {
-	server := strings.TrimSpace(d.server.GetUntracked())
-	if server == "" {
-		server = defaultServer
-	}
-	return Host{
-		Server: server,
-		Topics: parseTopics(d.topics.GetUntracked()),
-		Auth: Auth{
-			Mode: d.mode.GetUntracked(), Token: d.token.GetUntracked(),
-			Username: d.username.GetUntracked(), Password: d.password.GetUntracked(),
-		},
-	}
-}
-
-// openSettings edits hosts, their topics, per-host login and launch-at-login.
+// openSettings opens Settings, or focuses it while it is open: one window,
+// found again by its key, with minimize and zoom dimmed. Its content builds
+// the window's state from m.cfg once, so opening it again (⌘, or the status
+// item's menu) builds nothing.
 func openSettings(app *core.Scope, m *model) {
-	current := m.cfg.GetUntracked()
-	drafts := make([]*hostDraft, 0, len(current.Hosts))
-	for _, h := range current.Hosts {
-		drafts = append(drafts, newHostDraft(app, h))
-	}
-	version := core.NewSignal(app, 0)
-	note := core.NewSignal(app, "")
-	login := core.NewSignal(app, false)
-	m.launchAtLogin(app, login.Set)
-
-	changed := func() { app.Post(func() { version.Set(version.GetUntracked() + 1) }) }
-	addHost := func() {
-		drafts = append(drafts, newHostDraft(app, Host{Server: defaultServer, Auth: Auth{Mode: "none"}}))
-		changed()
-	}
-	removeHost := func(i int) {
-		if len(drafts) <= 1 {
-			return
-		}
-		drafts = append(drafts[:i], drafts[i+1:]...)
-		changed()
-	}
-	check := func(d *hostDraft) {
-		h := d.config()
-		if len(h.Topics) == 0 {
-			note.Set("Add a topic before checking login")
-			return
-		}
-		res := fetchOnce(m.client, h, "latest")
-		switch {
-		case res.err != nil:
-			note.Set("Cannot reach " + shortHost(h.Server) + ": " + res.err.Error())
-		case res.status == http.StatusUnauthorized || res.status == http.StatusForbidden:
-			note.Set(shortHost(h.Server) + ": login failed (HTTP " + strconv.Itoa(res.status) + ")")
-		case res.status >= 200 && res.status < 300:
-			note.Set(shortHost(h.Server) + ": login OK · HTTP " + strconv.Itoa(res.status))
-		default:
-			note.Set(shortHost(h.Server) + ": server replied HTTP " + strconv.Itoa(res.status))
-		}
-	}
-	save := func() {
-		next, topics := []Host{}, 0
-		for _, d := range drafts {
-			h := d.config()
-			if len(h.Topics) == 0 {
-				note.Set("Every host needs at least one topic")
-				return
-			}
-			next = append(next, h)
-			topics += len(h.Topics)
-		}
-		m.applyConfig(Config{Hosts: next})
-		note.Set("Saved · " + strconv.Itoa(len(next)) + " hosts, " + strconv.Itoa(topics) + " topics")
-	}
-
 	desktop.OpenWindow(app, desktop.WindowOptions{
 		Title: "Dingfy Settings", Width: 520, Height: 720, Key: "dingfy-settings",
-		Constraints: desktop.WindowConstraints{NoResize: true, NoMinimize: true},
+		Constraints: desktop.WindowConstraints{NoResize: true, NoMinimize: true, NoMaximize: true},
 	}, func(cx *core.Scope) core.Node {
-		colors := ui.ColorsOf(cx)
-		return core.View{TestID: "dingfy-settings", Class: "flex-1 p-5 gap-3", Children: []core.Node{
-			core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-lg font-semibold", Content: "Settings"},
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				version.Get()
-				cards := make([]core.Node, 0, len(drafts))
-				for i, d := range drafts {
-					idx, draft := i, d
-					cards = append(cards, hostCard(cx, draft, idx, len(drafts), note, check,
-						func() { removeHost(idx) }))
-				}
-				return ui.ScrollView{
-					TestID: "hosts", Style: core.Style{Height: core.Pt(490)},
-					ContentStyle: core.Style{Gap: core.Points(10)}, Children: cards,
-				}
-			}),
-			core.View{Class: "flex-row items-center justify-between", Children: []core.Node{
-				core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-sm", Content: "Launch at login"},
-				ui.Switch{Checked: login.Get, OnChange: func(on bool) {
-					login.Set(on)
-					m.setLaunchAtLogin(cx, on)
-				}},
-			}},
-			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", ContentFunc: func() string { return note.Get() }},
-			core.View{Class: "flex-row gap-2", Children: []core.Node{
-				ui.Button{Text: "+ Add host", Variant: ui.ButtonSecondary, OnPress: addHost, TestID: "add-host"},
-				ui.Button{Text: "Save", Variant: ui.ButtonPrimary, Flex: 1, OnPress: save, TestID: "save-settings"},
-			}},
-		}}
+		// ⌘W closes it wherever the focus is, application menu or not.
+		cx.OnKeyWith("mod+w", core.KeyOptions{When: core.KeyAlways}, desktop.CurrentWindow(cx).Close)
+		return settingsContent(cx, newSettingsState(cx, m))
 	})
 }
 
-func hostCard(cx *core.Scope, d *hostDraft, index, total int, note *core.Signal[string], check func(*hostDraft), remove func()) core.Node {
-	colors := ui.ColorsOf(cx)
-	return core.View{
-		Class: "gap-2 p-3",
-		Style: core.Style{Background: ui.Alpha(colors.Inset(), 0.5), CornerRadius: 10},
-		Children: []core.Node{
-			core.View{Class: "flex-row items-center justify-between", Children: []core.Node{
-				core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-sm font-semibold",
-					Content: fmt.Sprintf("Host %d of %d", index+1, total)},
-				ui.Button{Text: "Remove", Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
-					Disabled: func() bool { return total <= 1 }, OnPress: remove, TestID: "remove-host"},
-			}},
-			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "server URL"},
-			ui.Input{Placeholder: "https://ntfy.sh", Value: d.server.Get, OnChange: d.server.Set,
-				TestID: "host-server"},
-			core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "topics (one per line)"},
-			ui.Input{Multiline: true, Style: core.Style{Height: core.Pt(56)},
-				Value: d.topics.Get, OnChange: d.topics.Set, TestID: "host-topics"},
-			ui.Button{TextFunc: func() string { return "Auth: " + modeLabel(d.mode.Get()) },
-				Variant: ui.ButtonSecondary, OnPress: func() { d.mode.Set(nextMode(d.mode.GetUntracked())) },
-				TestID: "auth-mode"},
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				switch d.mode.Get() {
-				case "token":
-					return core.View{Class: "gap-2", Children: []core.Node{
-						core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "Bearer token — ntfy access token (tk_…)"},
-						ui.Input{Masked: true, Placeholder: "access token", Value: d.token.Get, OnChange: d.token.Set, TestID: "host-token"},
-						core.View{Class: "flex-row items-center justify-between", Children: []core.Node{
-							core.Text{StyleFunc: ui.Colored(colors.Faint), Class: "text-xs", ContentFunc: func() string { return note.Get() }},
-							ui.Button{Text: "Check login", Variant: ui.ButtonTinted, Size: ui.SizeSmall,
-								OnPress: func() { check(d) }, TestID: "check-login"},
-						}},
-					}}
-				case "basic":
-					return core.View{Class: "gap-2", Children: []core.Node{
-						core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "Username and password for protected topics"},
-						ui.Input{Placeholder: "username", Value: d.username.Get, OnChange: d.username.Set},
-						ui.Input{Masked: true, Placeholder: "password", Value: d.password.Get, OnChange: d.password.Set, TestID: "host-password"},
-						core.View{Class: "flex-row items-center justify-between", Children: []core.Node{
-							core.Text{StyleFunc: ui.Colored(colors.Faint), Class: "text-xs", ContentFunc: func() string { return note.Get() }},
-							ui.Button{Text: "Check login", Variant: ui.ButtonTinted, Size: ui.SizeSmall,
-								OnPress: func() { check(d) }, TestID: "check-login"},
-						}},
-					}}
-				default:
-					return core.Text{StyleFunc: ui.Colored(colors.Faint), Class: "text-xs", Content: "No credentials — public topics only"}
-				}
-			}),
-		},
+// settingsContent is the Settings window's content: a scroll view of
+// ui.FormSection groups on the window's own background, General first,
+// then the hosts and the selected host's sections.
+func settingsContent(cx *core.Scope, s *settingsState) core.Node {
+	return core.View{TestID: "dingfy-settings", Style: core.Style{FlexGrow: 1}, Children: []core.Node{
+		ui.ScrollView{Style: ui.FillRest, ContentStyle: core.Style{Padding: core.All(spaceXL), Gap: spaceXL}, Children: []core.Node{
+			settingsGeneral(cx, s.m),
+			hostsList(cx, s),
+			hostSections(cx, s),
+		}},
+	}}
+}
+
+// settingsGeneral is the General section: Launch at login on the system's
+// switch, read as the window opens and written as it is turned.
+func settingsGeneral(cx *core.Scope, m *model) core.Node {
+	on := core.NewSignal(cx, false)
+	m.launchAtLogin(cx, on.Set)
+	return ui.FormSection{Title: "General", Children: []core.Node{
+		ui.FormRow{Title: "Launch at login", Control: ui.Switch{Variant: ui.SwitchSystem, TestID: "launch-at-login",
+			Label: "Launch at login", Checked: on.Get, OnChange: func(v bool) {
+				on.Set(v)
+				m.setLaunchAtLogin(cx, v)
+			}}},
+	}}
+}
+
+// settingsState is one Settings window's state, which applies every change
+// at once: the hosts as edited and the host whose sections show. A host
+// with a topic applies as edited; one with none keeps its last applied
+// value, or stays out of the config until it has a topic.
+type settingsState struct {
+	m *model
+	// hosts is the edited copy of m.cfg's hosts, those with no topic
+	// included; selected is the index of the host whose sections show.
+	hosts    *core.Signal[[]Host]
+	selected *core.Signal[int]
+	// applied is each host's last applied value, nil for one that never
+	// applied, index for index with hosts.
+	applied []*Host
+}
+
+// settingsMissingTopic is what hostError reports for a host with no topic.
+const settingsMissingTopic = "Add a topic: changes to this host apply once it has one"
+
+// newSettingsState builds a state on cx from m.cfg, with the first host
+// selected. The Settings window builds its own in its content, so the state
+// lives and goes with the window.
+func newSettingsState(cx *core.Scope, m *model) *settingsState {
+	current := m.cfg.GetUntracked().Hosts
+	hosts := make([]Host, len(current))
+	applied := make([]*Host, len(current))
+	for i, h := range current {
+		hosts[i] = settingsCopyHost(h)
+		last := settingsCopyHost(h)
+		applied[i] = &last
 	}
+	return &settingsState{m: m, hosts: core.NewSignalFunc(cx, hosts, nil), selected: core.NewSignal(cx, 0), applied: applied}
+}
+
+// selectHost shows host i's sections; an index out of range changes
+// nothing.
+func (s *settingsState) selectHost(i int) {
+	if i >= 0 && i < len(s.hosts.GetUntracked()) {
+		s.selected.Set(i)
+	}
+}
+
+// addHost appends https://ntfy.sh with no auth and no topic and selects it.
+// It applies nothing until the host has a topic.
+func (s *settingsState) addHost() {
+	hosts := append(slices.Clone(s.hosts.GetUntracked()), Host{Server: defaultServer, Auth: Auth{Mode: "none"}})
+	s.applied = append(s.applied, nil)
+	s.m.app.Batch(func() {
+		s.hosts.Set(hosts)
+		s.selected.Set(len(hosts) - 1)
+	})
+}
+
+// removeHost deletes the selected host and applies at once, selecting the
+// host that takes its place, or the new last one; it does nothing while one
+// host remains.
+func (s *settingsState) removeHost() {
+	hosts, i := s.hosts.GetUntracked(), s.selected.GetUntracked()
+	if len(hosts) <= 1 || i < 0 || i >= len(hosts) {
+		return
+	}
+	s.applied = slices.Delete(s.applied, i, i+1)
+	s.m.app.Batch(func() {
+		s.hosts.Set(slices.Delete(slices.Clone(hosts), i, i+1))
+		s.selected.Set(min(i, len(hosts)-2))
+		s.apply()
+	})
+}
+
+// updateHost changes host i with edit, which gets a copy of its own, and
+// applies at once. The host is normalised as stored hosts are: the server
+// trimmed, https://ntfy.sh for none, mode none for none, and the topics
+// trimmed and de-duplicated (parseTopics).
+func (s *settingsState) updateHost(i int, edit func(*Host)) {
+	hosts := slices.Clone(s.hosts.GetUntracked())
+	if i < 0 || i >= len(hosts) {
+		return
+	}
+	h := settingsCopyHost(hosts[i])
+	edit(&h)
+	h.Server = strings.TrimSpace(h.Server)
+	normalizeHost(&h)
+	hosts[i] = h
+	s.m.app.Batch(func() {
+		s.hosts.Set(hosts)
+		s.apply()
+	})
+}
+
+// hostError is the error host i's sections show: the missing topic, or
+// "" for none. It reads hosts tracked, so a view showing it follows edits.
+func (s *settingsState) hostError(i int) string {
+	hosts := s.hosts.Get()
+	if i < 0 || i >= len(hosts) || len(hosts[i].Topics) > 0 {
+		return ""
+	}
+	return settingsMissingTopic
+}
+
+// apply makes the edited hosts Dingfy's config, as m.applyConfig does: each
+// host with a topic as edited, each with none at its last applied value or
+// left out. It does nothing when that is the config already, or when no
+// host would be left.
+func (s *settingsState) apply() {
+	var next Config
+	for i, h := range s.hosts.GetUntracked() {
+		switch {
+		case len(h.Topics) > 0:
+			last := settingsCopyHost(h)
+			s.applied[i] = &last
+			next.Hosts = append(next.Hosts, settingsCopyHost(h))
+		case s.applied[i] != nil:
+			next.Hosts = append(next.Hosts, settingsCopyHost(*s.applied[i]))
+		}
+	}
+	if len(next.Hosts) == 0 || sameConfig(next, s.m.cfg.GetUntracked()) {
+		return
+	}
+	s.m.applyConfig(next)
+}
+
+// settingsCopyHost is h with a topic list of its own, so an edit never
+// reaches a config another holds.
+func settingsCopyHost(h Host) Host {
+	h.Topics = slices.Clone(h.Topics)
+	return h
 }
 
 func parseTopics(s string) []string {
@@ -198,26 +189,4 @@ func parseTopics(s string) []string {
 		}
 	}
 	return out
-}
-
-func modeLabel(m string) string {
-	switch m {
-	case "token":
-		return "Token"
-	case "basic":
-		return "Basic"
-	default:
-		return "None"
-	}
-}
-
-func nextMode(m string) string {
-	switch m {
-	case "none", "":
-		return "token"
-	case "token":
-		return "basic"
-	default:
-		return "none"
-	}
 }
