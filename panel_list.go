@@ -35,9 +35,11 @@ func panelListEntries(c Config) []panelListEntry {
 	return out
 }
 
-// panelListHeight is the height the list takes for n rows: the rows, which
-// touch as a sidebar's do, within the list's inset; one row's for none,
-// where the empty state shows.
+// panelListHeight is the height n rows take: the rows, which touch as a
+// sidebar's do, within the list's inset; one row's for none, where the
+// empty state shows. Only that minimum is set on the list itself: its
+// height otherwise follows its rows, so the panel's FitContent cap can
+// shrink it and only it scrolls past the cap.
 func panelListHeight(n int) core.Points {
 	return core.Points(max(n, 1))*panelListRowHeight + 2*spaceXS
 }
@@ -49,7 +51,10 @@ func panelListHeight(n int) core.Points {
 // reads; a click on a row, or Up and Down while the list has the keyboard,
 // sets it. The list reads m.cfg itself, so an applied config rebuilds it at
 // once, and m.revision for the counts. It is as tall as its rows and
-// shrinks at the panel's height cap, past which only it scrolls.
+// shrinks at the panel's height cap, past which only it scrolls. It takes
+// no fixed height for its row count: a fixed Height on its scroll view
+// would stop the panel shrinking it under FitContent, and the panel
+// would grow past its cap instead of the list scrolling.
 func subscriptionsList(cx *core.Scope, m *model) core.Node {
 	colors := ui.ColorsOf(cx)
 	entries := core.NewMemoFunc(cx, func() []panelListEntry { return panelListEntries(m.cfg.Get()) },
@@ -129,9 +134,8 @@ func subscriptionsList(cx *core.Scope, m *model) core.Node {
 		Empty: core.View{Style: core.Style{Padding: core.Symmetric(spaceXS, spaceSM)}, Children: []core.Node{
 			captionText("No topics — add one in Settings", colors.Muted),
 		}},
-		Style:         core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(panelListHeight(0))},
-		ListStyle:     core.Style{Padding: core.All(spaceXS)},
-		ListStyleFunc: func() core.Style { return core.Style{Height: core.Pt(panelListHeight(len(entries.Get())))} },
-		RowStyle:      core.Style{MinHeight: core.Pt(panelListRowHeight)},
+		Style:     core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(panelListHeight(0))},
+		ListStyle: core.Style{Padding: core.All(spaceXS)},
+		RowStyle:  core.Style{MinHeight: core.Pt(panelListRowHeight)},
 	}
 }
