@@ -87,6 +87,24 @@ func TestPanelList(t *testing.T) {
 		if got := panelListSelectedKeys(panel); len(got) != 1 || got[0] != keys[0] {
 			t.Errorf("the list shows %q selected, want only the first topic %q", got, keys[0])
 		}
+		// No ring wraps the list or its selected row: a macOS popover
+		// shows the one filled selection pill, and ui.List's
+		// FocusVisible container ring and row Focus outline would
+		// draw a second line around each. Focus the list the
+		// keyboard's way, so a ring had its chance to draw.
+		panel.Focus("id:subscriptions")
+		app.Settle()
+		for v := panelListFind(t, panel); v != nil; v = v.Parent {
+			if v.Style.Outline.Width != 0 || v.Style.BorderWidth != 0 {
+				t.Errorf("view %d (test ID %q) at or wrapping the subscriptions list rings it (outline %v pt %#08x, border %v pt); the list shows no container ring", v.ID, v.Props.TestID, v.Style.Outline.Width, uint32(v.Style.Outline.Color), v.Style.BorderWidth)
+			}
+			if v.Props.TestID == "dingfy-panel" {
+				break
+			}
+		}
+		if row, _ := panelListRowOf(t, panel, keys[0]); row.Style.Outline.Width != 0 {
+			t.Errorf("the selected row rings (outline %v pt %#08x); the filled pill is the only selection look", row.Style.Outline.Width, uint32(row.Style.Outline.Color))
+		}
 		// A ⌘-click adds a row to a multiple selection; a selection of one
 		// chooses the clicked row alone.
 		panel.PressWith("id:topic-"+keys[2], core.Modifiers{Platform: true})
@@ -125,6 +143,39 @@ func TestPanelList(t *testing.T) {
 		panelListCheckFollows(t, panel, m, server, "alerts")
 		if got := panelListSelectedKeys(panel); len(got) != 1 || got[0] != keys[0] {
 			t.Errorf("after Down and Up the list shows %q selected, want only the first topic %q again", got, keys[0])
+		}
+	})
+
+	t.Run("DING-1.AC-8: Given focus Tabbed to the Settings row and the panel closed and reopened, then the list has the keyboard again with no manual focus and Down moves the selection", func(t *testing.T) {
+		server := "https://list-reopen.example"
+		app, m, keys := panelListStartThree(t, server)
+		panel := panelListOpenPanel(t, app, m)
+		panelListCheckFollows(t, panel, m, server, "alerts")
+
+		// Tab from the list (the panel's first stop) to its only other
+		// stop, the Settings row, as a person does.
+		panel.Key("tab")
+		app.Settle()
+		if !panel.Find("id:panel-settings").Focused {
+			t.Fatalf("Tab did not move the focus to the Settings row; the panel shows %q", panel.Texts())
+		}
+		panel.Key("escape")
+		app.Settle()
+		if m.panel.Visible() {
+			t.Fatal("Esc did not hide the panel")
+		}
+
+		// Reopen as a person does, and never focus the list by hand:
+		// the panel becoming visible must give it the keyboard.
+		panel = panelListOpenPanel(t, app, m)
+		if !panel.Find("id:subscriptions").Focused {
+			t.Fatal("on reopen the subscriptions list does not have the keyboard focus: focus-on-open fired only with nothing focused, leaving the arrows dead")
+		}
+		panel.Key("down")
+		app.Settle()
+		panelListCheckFollows(t, panel, m, server, "builds")
+		if got := panelListSelectedKeys(panel); len(got) != 1 || got[0] != keys[1] {
+			t.Errorf("after reopen and Down the list shows %q selected, want only the next topic %q", got, keys[1])
 		}
 	})
 

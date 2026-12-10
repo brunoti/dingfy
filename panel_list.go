@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -45,16 +46,21 @@ func panelListHeight(n int) core.Points {
 }
 
 // subscriptionsList is the panel's subscriptions: a single-selection
-// ui.List with one row per topic, its label and its count right-aligned, in
-// the list's own selected look. The selection is kept in step with
-// m.selected, the one source of the selected key, which the last message
-// reads; a click on a row, or Up and Down while the list has the keyboard,
-// sets it. The list reads m.cfg itself, so an applied config rebuilds it at
-// once, and m.revision for the counts. It is as tall as its rows and
-// shrinks at the panel's height cap, past which only it scrolls. It takes
-// no fixed height for its row count: a fixed Height on its scroll view
-// would stop the panel shrinking it under FitContent, and the panel
-// would grow past its cap instead of the list scrolling.
+// list with one row per topic, its label and its count right-aligned,
+// in ui.List's own selected look (its rows on a faint fill of the
+// text's colour), but built on base.List: ui.List also rings its
+// container while it has the keyboard and rings the cursor's row,
+// and a macOS popover shows one filled selection pill and no ring,
+// the pill itself saying where the keyboard is. The selection is
+// kept in step with m.selected, the one source of the selected key,
+// which the last message reads; a click on a row, or Up and Down
+// while the list has the keyboard, sets it. The list reads m.cfg
+// itself, so an applied config rebuilds it at once, and m.revision
+// for the counts. It is as tall as its rows and shrinks at the
+// panel's height cap, past which only it scrolls. It takes no fixed
+// height for its row count: a fixed Height on its scroll view would
+// stop the panel shrinking it under FitContent, and the panel would
+// grow past its cap instead of the list scrolling.
 func subscriptionsList(cx *core.Scope, m *model) core.Node {
 	colors := ui.ColorsOf(cx)
 	entries := core.NewMemoFunc(cx, func() []panelListEntry { return panelListEntries(m.cfg.Get()) },
@@ -81,22 +87,37 @@ func subscriptionsList(cx *core.Scope, m *model) core.Node {
 		cx.Untrack(func() { follow(key) })
 	})
 
-	// The panel gives the list the keyboard as it opens, so Up and Down
-	// move the selection at once. Nothing before the list in the panel
-	// takes the focus, so the first stop Tab reaches is the list.
+	// The panel gives the list the keyboard every time it becomes
+	// visible, so Up and Down move the selection at once; gating on
+	// nothing being focused would leave the arrows dead after a Tab
+	// to the Settings row, a close and a reopen. The list is the
+	// panel's first focus stop (nothing before it takes the focus,
+	// the Settings row is the only stop after it): from no focus,
+	// Next lands on the list; with the Settings row focused, Prev
+	// lands back on it; with the list itself focused, Prev does not
+	// move.
 	window := desktop.CurrentWindow(cx)
+	wasVisible := false
 	cx.Effect(func() {
-		if !window.Visible() {
+		visible := window.Visible()
+		if !visible {
+			wasVisible = false
 			return
 		}
+		if wasVisible {
+			return
+		}
+		wasVisible = true
 		cx.Untrack(func() {
 			if core.FocusedRef(cx) == nil {
 				core.MoveFocus(cx, core.FocusDirNext, false)
+			} else {
+				core.MoveFocus(cx, core.FocusDirPrev, false)
 			}
 		})
 	})
 
-	return ui.List{
+	return base.List{
 		TestID:    "subscriptions",
 		Label:     "Subscriptions",
 		Count:     func() int { return len(entries.Get()) },
@@ -134,8 +155,17 @@ func subscriptionsList(cx *core.Scope, m *model) core.Node {
 		Empty: core.View{Style: core.Style{Padding: core.Symmetric(spaceXS, spaceSM)}, Children: []core.Node{
 			captionText("No topics — add one in Settings", colors.Muted),
 		}},
-		Style:     core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(panelListHeight(0))},
+		// ui.List's look without its rings: the container's and the
+		// rows' shapes and insets, and the chosen row's standard
+		// fill, but no FocusVisible container ring and no row Focus
+		// outline; the selected pill is the focus indicator.
+		Style:     core.Style{CornerRadius: ui.RadiusControl, FlexShrink: core.Shrink(1), MinHeight: core.Pt(panelListHeight(0))},
 		ListStyle: core.Style{Padding: core.All(spaceXS)},
-		RowStyle:  core.Style{MinHeight: core.Pt(panelListRowHeight)},
+		ItemStyle: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: spaceSM,
+			MinHeight: core.Pt(panelListRowHeight), Padding: core.Symmetric(spaceXS, spaceSM),
+			CornerRadius: ui.RadiusControl, MinWidth: core.Pt(0), Cursor: core.CursorDefault},
+		ItemStyleFunc: func() core.Style {
+			return core.Style{Color: colors.Text(), Selected: &core.Style{Background: ui.Alpha(colors.Text(), 0.1)}}
+		},
 	}
 }
