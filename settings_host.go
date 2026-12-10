@@ -1,19 +1,17 @@
 package main
 
 import (
-	"net/http"
 	"strconv"
-	"strings"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// hostSections shows the selected host's sections (U-15). Until then it is
-// the legacy editor in a ui.FormSection, then the host's topics
-// (topicsSection). It builds them again as another host is selected, added
-// or removed, not as one is edited, so a field keeps the focus as it
-// commits.
+// hostSections shows the selected host's sections: Server, Topics
+// (topicsSection) and Authentication. It builds them again as another
+// host is selected, added or removed, not as one is edited, so a field
+// keeps the focus as it commits.
 func hostSections(cx *core.Scope, s *settingsState) core.Node {
 	shown := core.NewMemo(cx, func() [2]int { return [2]int{s.selected.Get(), len(s.hosts.Get())} })
 	return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -21,55 +19,30 @@ func hostSections(cx *core.Scope, s *settingsState) core.Node {
 		if i < 0 || i >= len(hosts) {
 			return nil
 		}
-		return core.Group{
-			ui.FormSection{Title: "Host", Children: []core.Node{hostCard(cx, s, i, newHostDraft(cx, hosts[i]))}},
-			topicsSection(cx, s, i),
-		}
+		return hostSectionsFor(cx, s, i, hosts[i])
 	})
 }
 
-// hostDraft holds the legacy editor's fields of one host as typed.
-type hostDraft struct {
-	server, topics, mode, token, username, password *core.Signal[string]
-}
-
-func newHostDraft(cx *core.Scope, h Host) *hostDraft {
-	return &hostDraft{
-		server:   core.NewSignal(cx, h.Server),
-		topics:   core.NewSignal(cx, strings.Join(h.Topics, "\n")),
-		mode:     core.NewSignal(cx, h.Auth.Mode),
-		token:    core.NewSignal(cx, h.Auth.Token),
-		username: core.NewSignal(cx, h.Auth.Username),
-		password: core.NewSignal(cx, h.Auth.Password),
-	}
-}
-
-func (d *hostDraft) config() Host {
-	server := strings.TrimSpace(d.server.GetUntracked())
-	if server == "" {
-		server = defaultServer
-	}
-	return Host{
-		Server: server,
-		Topics: parseTopics(d.topics.GetUntracked()),
-		Auth: Auth{
-			Mode: d.mode.GetUntracked(), Token: d.token.GetUntracked(),
-			Username: d.username.GetUntracked(), Password: d.password.GetUntracked(),
-		},
-	}
-}
-
-// hostCard is the legacy editor of host i of s, which U-15 replaces: the
-// server, the topics, the auth mode and its credentials, and Check login.
-// A text field applies through s.updateHost as its editing ends, on Return
-// or as the focus leaves (the topics field only as it leaves, as Return
-// breaks its line), and the auth mode as it is picked.
-func hostCard(cx *core.Scope, s *settingsState, i int, d *hostDraft) core.Node {
+// hostSectionsFor is the sections of host i: its Server field, its topics
+// (topicsSection) and its Authentication pop-up with the chosen mode's
+// credential fields and Check login. A text field holds what was typed in
+// a local signal and applies through s.updateHost only as its editing
+// ends, on Return or as the focus leaves, never per keystroke; the
+// Authentication pop-up applies at once as it is picked.
+func hostSectionsFor(cx *core.Scope, s *settingsState, i int, h Host) core.Node {
 	colors := ui.ColorsOf(cx)
-	note := core.NewSignal(cx, "")
-	// commit applies edit to the host the card was built for. A field
-	// that loses the focus once another host has taken index i, as after
-	// a removal, applies nothing.
+	serverV := core.NewSignal(cx, h.Server)
+	modeV := core.NewSignal(cx, authModeOrNone(h.Auth.Mode))
+	tokenV := core.NewSignal(cx, h.Auth.Token)
+	usernameV := core.NewSignal(cx, h.Auth.Username)
+	passwordV := core.NewSignal(cx, h.Auth.Password)
+	checking := core.NewSignal(cx, false)
+	loginFor := core.NewSignal(cx, "")
+	loginText := core.NewSignal(cx, "")
+
+	// commit applies edit to the host these sections were built for. A
+	// field that loses the focus once another host has taken index i, as
+	// after a removal, applies nothing.
 	known := s.hosts.GetUntracked()[i]
 	commit := func(edit func(*Host)) {
 		if hosts := s.hosts.GetUntracked(); i >= len(hosts) || hosts[i].Server != known.Server || hosts[i].Auth != known.Auth {
@@ -78,98 +51,141 @@ func hostCard(cx *core.Scope, s *settingsState, i int, d *hostDraft) core.Node {
 		s.updateHost(i, edit)
 		known = s.hosts.GetUntracked()[i]
 	}
-	// The server and topics fields then show what applied, as updateHost
-	// normalised it.
-	server := func() {
-		commit(func(h *Host) { h.Server = d.server.GetUntracked() })
-		d.server.Set(known.Server)
+	commitServer := func() {
+		commit(func(hh *Host) { hh.Server = serverV.GetUntracked() })
+		serverV.Set(known.Server)
 	}
-	topics := func() {
-		commit(func(h *Host) { h.Topics = parseTopics(d.topics.GetUntracked()) })
-		d.topics.Set(strings.Join(known.Topics, "\n"))
+	commitToken := func() { commit(func(hh *Host) { hh.Auth.Token = tokenV.GetUntracked() }) }
+	commitUsername := func() { commit(func(hh *Host) { hh.Auth.Username = usernameV.GetUntracked() }) }
+	commitPassword := func() { commit(func(hh *Host) { hh.Auth.Password = passwordV.GetUntracked() }) }
+
+	// credentials are the chosen mode's rows only.
+	credentials := core.Dynamic(func(cx *core.Scope) core.Node {
+		switch modeV.Get() {
+		case "token":
+			return ui.FormField{Title: "Token", Input: base.Input{
+				Masked: true, Placeholder: "access token", Value: tokenV.Get, OnChange: tokenV.Set,
+				OnSubmit: func(string) { commitToken() }, OnBlur: commitToken, TestID: "host-token"}}
+		case "basic":
+			return core.Group{
+				ui.FormField{Title: "Username", Input: base.Input{
+					Placeholder: "username", Value: usernameV.Get, OnChange: usernameV.Set,
+					OnSubmit: func(string) { commitUsername() }, OnBlur: commitUsername, TestID: "host-username"}},
+				ui.FormField{Title: "Password", Input: base.Input{
+					Masked: true, Placeholder: "password", Value: passwordV.Get, OnChange: passwordV.Set,
+					OnSubmit: func(string) { commitPassword() }, OnBlur: commitPassword, TestID: "host-password"}},
+			}
+		default:
+			return core.Group(nil)
+		}
+	})
+
+	// Check login snapshots the selected edited host and runs its request
+	// on a goroutine, posting the result back to this host's section: the
+	// button is disabled with a spinner meanwhile, and the result is
+	// keyed to the snapshot's server, so another host's (or a since
+	// edited server's) answer never shows here.
+	currentServer := func() string {
+		if hosts := s.hosts.Get(); i >= 0 && i < len(hosts) {
+			return hosts[i].Server
+		}
+		return ""
 	}
-	token := func() { commit(func(h *Host) { h.Auth.Token = d.token.GetUntracked() }) }
-	username := func() { commit(func(h *Host) { h.Auth.Username = d.username.GetUntracked() }) }
-	password := func() { commit(func(h *Host) { h.Auth.Password = d.password.GetUntracked() }) }
 	check := func() {
-		h := d.config()
-		if len(h.Topics) == 0 {
-			note.Set("Add a topic before checking login")
+		if checking.GetUntracked() {
 			return
 		}
-		res := fetchOnce(s.m.client, h, "latest")
-		switch {
-		case res.err != nil:
-			note.Set("Cannot reach " + shortHost(h.Server) + ": " + res.err.Error())
-		case res.status == http.StatusUnauthorized || res.status == http.StatusForbidden:
-			note.Set(shortHost(h.Server) + ": login failed (HTTP " + strconv.Itoa(res.status) + ")")
-		case res.status >= 200 && res.status < 300:
-			note.Set(shortHost(h.Server) + ": login OK · HTTP " + strconv.Itoa(res.status))
-		default:
-			note.Set(shortHost(h.Server) + ": server replied HTTP " + strconv.Itoa(res.status))
+		hosts := s.hosts.GetUntracked()
+		if i < 0 || i >= len(hosts) {
+			return
 		}
+		snap := settingsCopyHost(hosts[i])
+		checking.Set(true)
+		go func() {
+			text := loginResultText(fetchOnce(s.m.client, snap, "latest"))
+			s.m.app.Post(func() {
+				loginFor.Set(snap.Server)
+				loginText.Set(text)
+				checking.Set(false)
+			})
+		}()
 	}
 	result := captionText("", colors.Faint)
-	result.ContentFunc = note.Get
+	result.TestID = "login-result"
+	result.ContentFunc = loginText.Get
+	spinner := core.Show{
+		When: checking.Get,
+		Then: func(*core.Scope) core.Node {
+			return ui.Spinner{TestID: "check-login-spinner", Label: "Checking login"}
+		},
+	}
+	loginResult := core.Show{
+		When: func() bool { return loginText.Get() != "" && loginFor.Get() == currentServer() },
+		Then: func(*core.Scope) core.Node { return result },
+	}
 	checkRow := core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: spaceSM},
-		Children: []core.Node{result, ui.Button{Text: "Check login", Variant: ui.ButtonTinted, Size: ui.SizeSmall, OnPress: check, TestID: "check-login"}}}
+		Children: []core.Node{
+			loginResult,
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: spaceSM}, Children: []core.Node{
+				spinner,
+				ui.Button{Text: "Check login", Variant: ui.ButtonTinted, Size: ui.SizeSmall,
+					Disabled: checking.Get, OnPress: check, TestID: "check-login"},
+			}},
+		}}
 
-	return core.View{Style: core.Style{Padding: core.All(spaceMD), Gap: spaceSM}, Children: []core.Node{
-		captionText("Server URL", colors.Muted),
-		ui.Input{Placeholder: defaultServer, Value: d.server.Get, OnChange: d.server.Set,
-			OnSubmit: func(string) { server() }, OnBlur: server, TestID: "host-server"},
-		captionText("Topics, one per line", colors.Muted),
-		ui.Input{Multiline: true, Value: d.topics.Get, OnChange: d.topics.Set, OnBlur: topics, TestID: "host-topics"},
-		inlineError(cx, func() string { return s.hostError(i) }),
-		ui.Button{TextFunc: func() string { return "Auth: " + modeLabel(d.mode.Get()) }, Variant: ui.ButtonSecondary,
-			OnPress: func() {
-				next := nextMode(d.mode.GetUntracked())
-				d.mode.Set(next)
-				commit(func(h *Host) { h.Auth.Mode = next })
-			}, TestID: "auth-mode"},
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			switch d.mode.Get() {
-			case "token":
-				return core.View{Style: core.Style{Gap: spaceSM}, Children: []core.Node{
-					captionText("Bearer token: an ntfy access token (tk_…)", colors.Muted),
-					ui.Input{Masked: true, Placeholder: "access token", Value: d.token.Get, OnChange: d.token.Set,
-						OnSubmit: func(string) { token() }, OnBlur: token, TestID: "host-token"},
-					checkRow,
-				}}
-			case "basic":
-				return core.View{Style: core.Style{Gap: spaceSM}, Children: []core.Node{
-					captionText("Username and password for protected topics", colors.Muted),
-					ui.Input{Placeholder: "username", Value: d.username.Get, OnChange: d.username.Set,
-						OnSubmit: func(string) { username() }, OnBlur: username, TestID: "host-username"},
-					ui.Input{Masked: true, Placeholder: "password", Value: d.password.Get, OnChange: d.password.Set,
-						OnSubmit: func(string) { password() }, OnBlur: password, TestID: "host-password"},
-					checkRow,
-				}}
-			default:
-				return captionText("No credentials: public topics only", colors.Faint)
-			}
-		}),
-	}}
-}
-
-func modeLabel(m string) string {
-	switch m {
-	case "token":
-		return "Token"
-	case "basic":
-		return "Basic"
-	default:
-		return "None"
+	return core.Group{
+		ui.FormSection{Title: "Server", Children: []core.Node{
+			ui.FormField{Title: "Server", Input: base.Input{
+				Placeholder: defaultServer, Value: serverV.Get, OnChange: serverV.Set,
+				OnSubmit: func(string) { commitServer() }, OnBlur: commitServer, TestID: "host-server"}},
+			hostErrorNode(cx, s, i),
+		}},
+		topicsSection(cx, s, i),
+		ui.FormSection{Title: "Authentication", Children: []core.Node{
+			ui.FormRow{Title: "Authentication", Control: ui.Select[string]{
+				Label:   "Authentication",
+				Options: []ui.Option[string]{{Value: "none", Label: "None"}, {Value: "token", Label: "Token"}, {Value: "basic", Label: "Basic"}},
+				Value:   modeV.Get,
+				OnChange: func(v string) {
+					modeV.Set(v)
+					commit(func(hh *Host) { hh.Auth.Mode = v })
+				},
+				TestID: "auth-mode"}},
+			credentials,
+			checkRow,
+		}},
 	}
 }
 
-func nextMode(m string) string {
-	switch m {
-	case "none", "":
-		return "token"
-	case "token":
-		return "basic"
-	default:
+// hostErrorNode shows host i's missing-topic error (s.hostError) under its
+// Server field, and nothing while the host has a topic.
+func hostErrorNode(cx *core.Scope, s *settingsState, i int) core.Node {
+	return core.Show{
+		When: func() bool { return s.hostError(i) != "" },
+		Then: func(cx *core.Scope) core.Node {
+			return core.View{TestID: "host-error", Children: []core.Node{
+				inlineError(cx, func() string { return s.hostError(i) }),
+			}}
+		},
+	}
+}
+
+// authModeOrNone is mode as the pop-up shows it: none for an unset mode.
+func authModeOrNone(mode string) string {
+	if mode == "" {
 		return "none"
+	}
+	return mode
+}
+
+// loginResultText is what Check login's section reads for one reply.
+func loginResultText(res fetchResult) string {
+	switch {
+	case res.err != nil:
+		return "Host unreachable"
+	case res.status >= 200 && res.status < 300:
+		return "Login OK"
+	default:
+		return "Login failed (HTTP " + strconv.Itoa(res.status) + ")"
 	}
 }
