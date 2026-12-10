@@ -1,23 +1,47 @@
 package main
 
 import (
-	"fmt"
+	_ "embed"
+	"strconv"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
-	"github.com/nsgo-dev/nsgo/ui"
 )
 
+// trayTemplatePNG is the bell Dingfy shows in the menu bar: black on
+// clear, so as a template image macOS tints it to the menu bar's own
+// colours in light and dark alike.
+//
+//go:embed assets/TrayTemplate.png
+var trayTemplatePNG []byte
+
 // newTray adds the menu-bar icon, which opens m.panel, and its menu.
+// An effect on the running count sets the icon's title: empty while the
+// count is 0 (only the bell shows), the count from the first message on.
 func newTray(app *core.Scope, m *model) *desktop.Tray {
-	return desktop.NewTray(app, desktop.TrayOptions{
-		Tooltip: "Dingfy — ntfy listener",
-		Width:   46,
-		View:    func(cx *core.Scope) core.Node { return TrayIcon(cx, m.count, m.status) },
-		Panel:   m.panel,
+	tray := desktop.NewTray(app, trayOptions(m))
+	app.Effect(func() {
+		if n := m.count.Get(); n == 0 {
+			tray.SetTitle("")
+		} else {
+			tray.SetTitle(strconv.Itoa(n))
+		}
+	})
+	return tray
+}
+
+// trayOptions are the status item's: the template bell, the panel a
+// primary click toggles, and the native menu a secondary click shows.
+// The menu reads the config when it opens, so it never goes stale.
+func trayOptions(m *model) desktop.TrayOptions {
+	return desktop.TrayOptions{
+		Icon:     trayTemplatePNG,
+		Template: true,
+		Tooltip:  "Dingfy — ntfy listener",
+		Panel:    m.panel,
 		Menu: func() []desktop.MenuItem {
 			c := m.cfg.GetUntracked()
+			selected := m.selected.GetUntracked()
 			items := []desktop.MenuItem{{Label: "Open Dingfy", OnSelect: m.panel.Toggle}}
 			for _, h := range c.Hosts {
 				for _, t := range h.Topics {
@@ -26,33 +50,22 @@ func newTray(app *core.Scope, m *model) *desktop.Tray {
 					if len(c.Hosts) > 1 {
 						label = shortHost(h.Server) + " · " + t
 					}
-					items = append(items, desktop.MenuItem{Label: label, OnSelect: func() {
-						m.selected.Set(key)
-						m.panel.Toggle()
-					}})
+					items = append(items, desktop.MenuItem{
+						Label:   label,
+						Checked: key == selected,
+						OnSelect: func() {
+							m.selected.Set(key)
+							m.panel.Show()
+						},
+					})
 				}
 			}
 			return append(items,
 				desktop.MenuItem{Separator: true},
-				desktop.MenuItem{Label: "Settings…", OnSelect: func() { openSettings(app, m) }},
+				desktop.MenuItem{Label: "Settings…", Shortcut: "mod+,",
+					OnSelect: func() { openSettings(m.app, m) }},
 				desktop.MenuItem{Label: "Quit Dingfy", Role: desktop.MenuQuit},
 			)
 		},
-	})
-}
-
-// TrayIcon draws the bell and the running total.
-func TrayIcon(cx *core.Scope, count *core.Signal[int], status *core.Signal[string]) core.Node {
-	colors := ui.ColorsOf(cx)
-	return core.View{Class: "flex-row items-center justify-center gap-1 h-full", Children: []core.Node{
-		core.Icon{SVG: lucide.Bell(), StyleFunc: func() core.Style {
-			c := core.RGB(0x000000)
-			if cx.Dark() {
-				c = core.RGB(0xffffff)
-			}
-			return core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: c}
-		}},
-		core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-xs font-semibold",
-			ContentFunc: func() string { return fmt.Sprint(count.Get()) }},
-	}}
+	}
 }
