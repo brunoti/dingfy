@@ -24,46 +24,6 @@ func openPanel(app *core.Scope, m *model) *desktop.Window {
 func Panel(cx *core.Scope, m *model) core.Node {
 	cfg, selected, revision, status, updated, retries := m.cfg, m.selected, m.revision, m.status, m.updated, m.retries
 	colors := ui.ColorsOf(cx)
-	c := cfg.Get()
-	rows := []core.Node{}
-	topics := 0
-	for _, h := range c.Hosts {
-		for _, t := range h.Topics {
-			topics++
-			key, server := stateKey(h.Server, t), h.Server
-			label := t
-			if len(c.Hosts) > 1 {
-				label = shortHost(server) + " · " + t
-			}
-			rows = append(rows, core.View{
-				Class: "flex-row items-center gap-1",
-				Style: core.Style{CornerRadius: 8, Padding: core.Symmetric(1, 2)},
-				StyleFunc: func() core.Style {
-					if selected.Get() == key {
-						return core.Style{Background: ui.Alpha(colors.Accent(), 0.16)}
-					}
-					return core.Style{}
-				},
-				Children: []core.Node{
-					core.View{Style: core.Style{Width: core.Pt(5), Height: core.Pt(5), CornerRadius: 3}, StyleFunc: func() core.Style {
-						if selected.Get() == key {
-							return core.Style{Background: colors.Accent()}
-						}
-						return core.Style{Background: colors.Faint()}
-					}},
-					ui.Button{Text: label, Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Flex: 1,
-						OnPress: func() { selected.Set(key) }, TestID: "topic-" + key},
-					core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs w-6 text-right", ContentFunc: func() string {
-						revision.Get()
-						return fmt.Sprint(stateOf(key).Count)
-					}},
-				},
-			})
-		}
-	}
-	if len(rows) == 0 {
-		rows = append(rows, core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "No topics — add one in Settings"})
-	}
 
 	return core.View{
 		TestID: "dingfy-panel",
@@ -94,7 +54,7 @@ func Panel(cx *core.Scope, m *model) core.Node {
 			}},
 			divider(),
 			sectionLabel("Subscriptions", colors.Muted),
-			ui.ScrollView{Style: core.Style{Height: core.Pt(132)}, ContentStyle: core.Style{Gap: core.Points(2)}, Children: rows},
+			subscriptionsList(cx, m),
 			core.View{Style: cardStyle(colors), Children: []core.Node{
 				core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-3xl font-semibold", ContentFunc: func() string {
 					revision.Get()
