@@ -46,7 +46,12 @@ func (p *poller) cycle(current Config) {
 	}
 
 	okHosts := 0
+	countedHosts := 0
 	for _, h := range p.active.Hosts {
+		if len(h.Topics) == 0 {
+			continue
+		}
+		countedHosts++
 		cur := p.cursors[stateKey(h.Server, h.Topics[0])]
 		if cur == nil || m.clock.Now().Before(cur.skipUntil) {
 			continue
@@ -104,7 +109,7 @@ func (p *poller) cycle(current Config) {
 		}
 		cur.first = false
 	}
-	if okHosts == len(p.active.Hosts) {
+	if okHosts == countedHosts {
 		setString(m.app, m.status, "Connected")
 	} else if okHosts > 0 {
 		setString(m.app, m.status, "Partial — some hosts retrying")
