@@ -104,7 +104,7 @@ func openSettings(app *core.Scope, m *model) {
 		Constraints: desktop.WindowConstraints{NoResize: true, NoMinimize: true},
 	}, func(cx *core.Scope) core.Node {
 		colors := ui.ColorsOf(cx)
-		return core.View{Class: "flex-1 p-5 gap-3", Children: []core.Node{
+		return core.View{TestID: "dingfy-settings", Class: "flex-1 p-5 gap-3", Children: []core.Node{
 			core.Text{StyleFunc: ui.Colored(colors.Text), Class: "text-lg font-semibold", Content: "Settings"},
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				version.Get()
@@ -161,7 +161,7 @@ func hostCard(cx *core.Scope, d *hostDraft, index, total int, note *core.Signal[
 				case "token":
 					return core.View{Class: "gap-2", Children: []core.Node{
 						core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "Bearer token — ntfy access token (tk_…)"},
-						ui.Input{Masked: true, Placeholder: "access token", Value: d.token.Get, OnChange: d.token.Set},
+						ui.Input{Masked: true, Placeholder: "access token", Value: d.token.Get, OnChange: d.token.Set, TestID: "host-token"},
 						core.View{Class: "flex-row items-center justify-between", Children: []core.Node{
 							core.Text{StyleFunc: ui.Colored(colors.Faint), Class: "text-xs", ContentFunc: func() string { return note.Get() }},
 							ui.Button{Text: "Check login", Variant: ui.ButtonTinted, Size: ui.SizeSmall,
@@ -172,7 +172,7 @@ func hostCard(cx *core.Scope, d *hostDraft, index, total int, note *core.Signal[
 					return core.View{Class: "gap-2", Children: []core.Node{
 						core.Text{StyleFunc: ui.Colored(colors.Muted), Class: "text-xs", Content: "Username and password for protected topics"},
 						ui.Input{Placeholder: "username", Value: d.username.Get, OnChange: d.username.Set},
-						ui.Input{Masked: true, Placeholder: "password", Value: d.password.Get, OnChange: d.password.Set},
+						ui.Input{Masked: true, Placeholder: "password", Value: d.password.Get, OnChange: d.password.Set, TestID: "host-password"},
 						core.View{Class: "flex-row items-center justify-between", Children: []core.Node{
 							core.Text{StyleFunc: ui.Colored(colors.Faint), Class: "text-xs", ContentFunc: func() string { return note.Get() }},
 							ui.Button{Text: "Check login", Variant: ui.ButtonTinted, Size: ui.SizeSmall,

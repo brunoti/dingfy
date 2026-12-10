@@ -66,8 +66,9 @@ func Panel(cx *core.Scope, m *model) core.Node {
 	}
 
 	return core.View{
-		Class: "flex-1 p-4 gap-2",
-		IOS:   core.IOSViewProps{BackdropMaterial: core.BackdropThick},
+		TestID: "dingfy-panel",
+		Class:  "flex-1 p-4 gap-2",
+		IOS:    core.IOSViewProps{BackdropMaterial: core.BackdropThick},
 		Style: core.Style{
 			Background:      ui.Alpha(colors.Surface(), 0.82),
 			CornerRadius:    12,

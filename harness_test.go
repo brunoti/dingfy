@@ -114,6 +114,40 @@ func waitCycles(t testing.TB, app *nsgotest.App, m *model, n int64) {
 	app.Settle()
 }
 
+// panelOf finds the panel by its root test ID, never by position or kind:
+// the tray's view surface goes away in a later unit, the ID stays.
+func panelOf(app *nsgotest.App) *nsgotest.Surface {
+	return app.Surface("id:dingfy-panel")
+}
+
+// settingsOf finds Settings by its root test ID, as panelOf finds the panel.
+func settingsOf(app *nsgotest.App) *nsgotest.Surface {
+	return app.Surface("id:dingfy-settings")
+}
+
+// noneHostSeed is one public host with no credentials.
+func noneHostSeed() Host {
+	return Host{Server: "https://ntfy-none.example", Topics: []string{"dingfy-none"}, Auth: Auth{Mode: "none"}}
+}
+
+// tokenHostSeed is one host authenticated with a fake bearer token.
+func tokenHostSeed() Host {
+	return Host{Server: "https://ntfy-token.example", Topics: []string{"dingfy-token"},
+		Auth: Auth{Mode: "token", Token: "tk_fake_token"}}
+}
+
+// basicHostSeed is one host authenticated with a fake username and password.
+func basicHostSeed() Host {
+	return Host{Server: "https://ntfy-basic.example", Topics: []string{"dingfy-basic"},
+		Auth: Auth{Mode: "basic", Username: "fake-user", Password: "fake-password"}}
+}
+
+// severalHostsSeed is one host of each auth mode, for surfaces that list
+// every host. Each call builds fresh slices, so a test may mutate its copy.
+func severalHostsSeed() Config {
+	return Config{Hosts: []Host{noneHostSeed(), tokenHostSeed(), basicHostSeed()}}
+}
+
 // fakeNtfy is the in-process ntfy behind the harness's client: an
 // nsgotest.NewHTTPTransport with a route for each server the test seeds,
 // answering 200 with no message unless the test set an answer, and none for
