@@ -126,23 +126,27 @@ func topicsSection(cx *core.Scope, s *settingsState, i int) core.Node {
 		nodes := make([]core.Node, n)
 		for idx := range n {
 			sig := sigs[idx]
-			nodes[idx] = ui.Input{
-				TestID:    "topic-row-" + strconv.Itoa(idx),
-				AutoFocus: idx == autofocus,
-				Style:     boxlessInput,
-				Value:     sig.Get,
-				OnChange:  sig.Set,
-				OnSubmit:  func(string) { commit() },
-				OnBlur:    commit,
-				OnFocus:   func() { selected.Set(idx) },
-			}
+			nodes[idx] = core.View{Style: core.Style{Padding: core.Symmetric(spaceXS, spaceMD)}, Children: []core.Node{
+				ui.Input{
+					TestID:    "topic-row-" + strconv.Itoa(idx),
+					AutoFocus: idx == autofocus,
+					Style:     boxlessInput,
+					Value:     sig.Get,
+					OnChange:  sig.Set,
+					OnSubmit:  func(string) { commit() },
+					OnBlur:    commit,
+					OnFocus:   func() { selected.Set(idx) },
+				},
+			}}
 		}
 		return core.Group(nodes)
 	})
 
 	return ui.FormSection{Title: "Topics", Children: []core.Node{
 		rows,
-		addRemoveButtons("Add Topic", "Remove Topic", "add-topic", "remove-topic",
-			onAdd, onRemove, func() bool { return false }),
+		core.View{Style: core.Style{Padding: core.All(spaceSM)}, Children: []core.Node{
+			addRemoveButtons("Add Topic", "Remove Topic", "add-topic", "remove-topic",
+				onAdd, onRemove, func() bool { return count.Get() == 0 }),
+		}},
 	}}
 }

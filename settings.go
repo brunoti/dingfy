@@ -15,7 +15,7 @@ import (
 // item's menu) builds nothing.
 func openSettings(app *core.Scope, m *model) {
 	desktop.OpenWindow(app, desktop.WindowOptions{
-		Title: "Dingfy Settings", Width: 520, Height: 720, Key: "dingfy-settings",
+		Title: "Dingfy Settings", Width: 520, Height: 690, Key: "dingfy-settings",
 		Constraints: desktop.WindowConstraints{NoResize: true, NoMinimize: true, NoMaximize: true},
 	}, func(cx *core.Scope) core.Node {
 		// ⌘W closes it wherever the focus is, application menu or not.

@@ -309,4 +309,32 @@ func TestTopics(t *testing.T) {
 		app.Settle()
 		topicsAssertStoredTopics(t, app, []string{"alpha-x", "beta-y"}, "after the focus left the edited row")
 	})
+
+	t.Run("DING-1.AC-16: Given one topic row, when it is removed, then Remove Topic is disabled while no rows remain and the host stays unapplied; when a row is added, it is enabled again", func(t *testing.T) {
+		host := Host{Server: "https://topics-one.example", Topics: []string{"only"}, Auth: Auth{Mode: "none"}}
+		app, m, _ := startDingfy(t, Config{Hosts: []Host{host}})
+		settings, _ := settingsRoot(t, app, m)
+
+		topicsRequireRow(t, settings, "topic-row-0")
+		if !settings.Enabled("id:remove-topic") {
+			t.Fatal("Remove Topic is disabled with one row, want enabled: removing the last topic is allowed")
+		}
+		settings.Focus("id:topic-row-0")
+		settings.Press("id:remove-topic")
+		app.Settle()
+		if rows := topicsRowViews(topicsRoot(settings)); len(rows) != 0 {
+			t.Fatalf("after removing the only topic %d rows remain (%v), want none", len(rows), topicsRowTexts(topicsRoot(settings)))
+		}
+		if settings.Enabled("id:remove-topic") {
+			t.Errorf("Remove Topic is enabled with no rows, want disabled")
+		}
+		topicsAssertStoredTopics(t, app, []string{"only"}, "after removing the last topic (the host must not apply)")
+
+		settings.Press("id:add-topic")
+		app.Settle()
+		topicsRequireRow(t, settings, "topic-row-0")
+		if !settings.Enabled("id:remove-topic") {
+			t.Errorf("Remove Topic is still disabled after adding a row, want enabled")
+		}
+	})
 }

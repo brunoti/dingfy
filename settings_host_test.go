@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,6 +75,9 @@ func TestHostSections(t *testing.T) {
 		if !token.Input.Masked {
 			t.Errorf("host-token is not masked: a token field must be a secure text field")
 		}
+		if token.Style.Background == core.Transparent || token.Style.BorderWidth == 0 {
+			t.Errorf("host-token has no field box (background %v, border width %v): credential fields carry a field background and border", token.Style.Background, token.Style.BorderWidth)
+		}
 
 		app2, m2, _ := startDingfy(t, Config{Hosts: []Host{noneHostSeed()}})
 		settings2, _ := settingsRoot(t, app2, m2)
@@ -86,11 +90,18 @@ func TestHostSections(t *testing.T) {
 			if !field.Input.Masked {
 				t.Errorf("%s is not masked: a password field must be a secure text field", id)
 			}
+			if field.Style.Background == core.Transparent || field.Style.BorderWidth == 0 {
+				t.Errorf("%s has no field box (background %v, border width %v): credential fields carry a field background and border", id, field.Style.Background, field.Style.BorderWidth)
+			}
 		}
-		if user := hostSecField(t, settings2, "host-username"); user == nil {
+		user := hostSecField(t, settings2, "host-username")
+		if user == nil {
 			t.Fatal("picking Basic shows no id:host-username field")
 		} else if user.Input.Masked {
 			t.Errorf("host-username is masked: only the password is a secure field")
+		}
+		if user != nil && (user.Style.Background == core.Transparent || user.Style.BorderWidth == 0) {
+			t.Errorf("host-username has no field box (background %v, border width %v): credential fields carry a field background and border", user.Style.Background, user.Style.BorderWidth)
 		}
 	})
 
@@ -261,6 +272,37 @@ func TestHostSections(t *testing.T) {
 		}
 	})
 
+	t.Run("DING-1.AC-14: Given a token typed without Return or blur, when Check login is pressed, then the request carries the new token", func(t *testing.T) {
+		host := tokenHostSeed()
+		app, m, fake := startDingfy(t, Config{Hosts: []Host{host}})
+		settings, _ := settingsRoot(t, app, m)
+
+		settings.Clear("id:host-token")
+		settings.Type("id:host-token", "tk_fake_newtoken")
+		if got := hostSecStored(t, app).Auth.Token; got != host.Auth.Token {
+			t.Fatalf("setup: typing without committing left storage at token %q, want the seeded %q", got, host.Auth.Token)
+		}
+		settings.Press("id:check-login")
+		if !hostSecWaitText(app, settings, "login-result", "Login OK", 5*time.Second) {
+			t.Fatalf("Check login with the typed token reads %q, want Login OK", hostSecTextByID(settings, "login-result"))
+		}
+		reqs := fake.requests(host.Server)
+		var latest *fakeRequest
+		for i := range reqs {
+			if strings.Contains(reqs[i].url, "since=latest") {
+				latest = &reqs[i]
+			}
+		}
+		if latest == nil {
+			t.Fatal("the fake ntfy saw no Check login request")
+		}
+		if latest.auth != "Bearer tk_fake_newtoken" {
+			t.Errorf("Check login carried Authorization %q, want %q: the typed-but-uncommitted token must commit before the snapshot", latest.auth, "Bearer tk_fake_newtoken")
+		}
+		if got := hostSecStored(t, app).Auth.Token; got != "tk_fake_newtoken" {
+			t.Errorf("after Check login storage holds token %q, want the typed token committed", got)
+		}
+	})
 	t.Run("DING-1.AC-21: Given stored config holding a host with no topics, when Settings opens on that host, then its section shows the missing-topic error", func(t *testing.T) {
 		empty := Host{Server: "https://hostsec-stored-empty.example", Auth: Auth{Mode: "none"}}
 		good := Host{Server: "https://hostsec-stored-good.example", Topics: []string{"dingfy-good"}, Auth: Auth{Mode: "none"}}
@@ -271,6 +313,33 @@ func TestHostSections(t *testing.T) {
 		settings, _ := settingsRoot(t, app, m)
 		if got := hostSecTextByID(settings, "host-error"); got != settingsMissingTopic {
 			t.Errorf("Settings on the stored topic-less host shows id:host-error %q, want the missing-topic error %q", got, settingsMissingTopic)
+		}
+	})
+
+	t.Run("DING-1.AC-15: Given twin hosts with the same server and auth, when the first is removed with an uncommitted token edit outstanding, then a blur of the stale field leaves the sibling unchanged", func(t *testing.T) {
+		server := "https://twin.example"
+		auth := Auth{Mode: "token", Token: "tk_twin"}
+		a := Host{Server: server, Topics: []string{"twin-a"}, Auth: auth}
+		b := Host{Server: server, Topics: []string{"twin-b"}, Auth: auth}
+		app, m, _ := startDingfy(t, Config{Hosts: []Host{a, b}})
+		settings, _ := settingsRoot(t, app, m)
+
+		settings.Clear("id:host-token")
+		settings.Type("id:host-token", "tk_stale")
+		settings.Press("id:remove-host")
+		app.Settle()
+		// Any blur the stale field still owes lands only now, after the
+		// sibling has taken index 0.
+		settings.Focus("id:host-server")
+		app.Settle()
+
+		stored := settingsStored(t, app)
+		if len(stored.Hosts) != 1 {
+			t.Fatalf("storage holds %d hosts after removing one twin, want the sibling only (%+v)", len(stored.Hosts), stored.Hosts)
+		}
+		sibling := stored.Hosts[0]
+		if sibling.Server != server || !slices.Equal(sibling.Topics, b.Topics) || sibling.Auth != auth {
+			t.Errorf("the sibling host is %+v after the stale blur, want server %q topics %v auth %+v unchanged", sibling, server, b.Topics, auth)
 		}
 	})
 }

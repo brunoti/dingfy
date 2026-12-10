@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -45,7 +46,7 @@ func hostSectionsFor(cx *core.Scope, s *settingsState, i int, h Host) core.Node 
 	// after a removal, applies nothing.
 	known := s.hosts.GetUntracked()[i]
 	commit := func(edit func(*Host)) {
-		if hosts := s.hosts.GetUntracked(); i >= len(hosts) || hosts[i].Server != known.Server || hosts[i].Auth != known.Auth {
+		if hosts := s.hosts.GetUntracked(); i >= len(hosts) || hosts[i].Server != known.Server || hosts[i].Auth != known.Auth || !slices.Equal(hosts[i].Topics, known.Topics) {
 			return
 		}
 		s.updateHost(i, edit)
@@ -59,21 +60,41 @@ func hostSectionsFor(cx *core.Scope, s *settingsState, i int, h Host) core.Node 
 	commitUsername := func() { commit(func(hh *Host) { hh.Auth.Username = usernameV.GetUntracked() }) }
 	commitPassword := func() { commit(func(hh *Host) { hh.Auth.Password = passwordV.GetUntracked() }) }
 
+	// credentialField is one credential row: its title and a boxed
+	// ui.Input (field background, border and radius from ui.ColorsOf's
+	// Field and FieldBorder roles, following the appearance), padded
+	// like a ui.FormRow row. Unlike the Server field's ui.FormField,
+	// whose input has no box of its own, a credential shows its box.
+	credentialField := func(title string, in ui.Input) core.Node {
+		in.Style = core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}.Merge(in.Style)
+		own := in.StyleFunc
+		in.StyleFunc = func() core.Style {
+			s := core.Style{Background: colors.Field(), BorderWidth: 1, BorderColor: colors.FieldBorder(), CornerRadius: ui.RadiusControl, BorderCurve: core.BorderCurveContinuous}
+			if own != nil {
+				s = s.Merge(own())
+			}
+			return s
+		}
+		label := labelText(title, colors.Text)
+		label.Style.FlexShrink = core.NoShrink
+		return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: spaceSM, Padding: core.Symmetric(spaceXS, spaceMD)}, Children: []core.Node{label, in}}
+	}
+
 	// credentials are the chosen mode's rows only.
 	credentials := core.Dynamic(func(cx *core.Scope) core.Node {
 		switch modeV.Get() {
 		case "token":
-			return ui.FormField{Title: "Token", Input: base.Input{
+			return credentialField("Token", ui.Input{
 				Masked: true, Placeholder: "access token", Value: tokenV.Get, OnChange: tokenV.Set,
-				OnSubmit: func(string) { commitToken() }, OnBlur: commitToken, TestID: "host-token"}}
+				OnSubmit: func(string) { commitToken() }, OnBlur: commitToken, TestID: "host-token"})
 		case "basic":
 			return core.Group{
-				ui.FormField{Title: "Username", Input: base.Input{
+				credentialField("Username", ui.Input{
 					Placeholder: "username", Value: usernameV.Get, OnChange: usernameV.Set,
-					OnSubmit: func(string) { commitUsername() }, OnBlur: commitUsername, TestID: "host-username"}},
-				ui.FormField{Title: "Password", Input: base.Input{
+					OnSubmit: func(string) { commitUsername() }, OnBlur: commitUsername, TestID: "host-username"}),
+				credentialField("Password", ui.Input{
 					Masked: true, Placeholder: "password", Value: passwordV.Get, OnChange: passwordV.Set,
-					OnSubmit: func(string) { commitPassword() }, OnBlur: commitPassword, TestID: "host-password"}},
+					OnSubmit: func(string) { commitPassword() }, OnBlur: commitPassword, TestID: "host-password"}),
 			}
 		default:
 			return core.Group(nil)
@@ -95,6 +116,12 @@ func hostSectionsFor(cx *core.Scope, s *settingsState, i int, h Host) core.Node 
 		if checking.GetUntracked() {
 			return
 		}
+		// A field still being edited (no Return, no blur yet) commits
+		// first, so the snapshot below is what the user sees typed.
+		commitServer()
+		commitToken()
+		commitUsername()
+		commitPassword()
 		hosts := s.hosts.GetUntracked()
 		if i < 0 || i >= len(hosts) {
 			return
@@ -128,7 +155,7 @@ func hostSectionsFor(cx *core.Scope, s *settingsState, i int, h Host) core.Node 
 			loginResult,
 			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: spaceSM}, Children: []core.Node{
 				spinner,
-				ui.Button{Text: "Check login", Variant: ui.ButtonTinted, Size: ui.SizeSmall,
+				ui.Button{Text: "Check login", Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
 					Disabled: checking.Get, OnPress: check, TestID: "check-login"},
 			}},
 		}}
@@ -152,7 +179,7 @@ func hostSectionsFor(cx *core.Scope, s *settingsState, i int, h Host) core.Node 
 				},
 				TestID: "auth-mode"}},
 			credentials,
-			checkRow,
+			core.View{Style: core.Style{Padding: core.Symmetric(spaceXS, spaceMD)}, Children: []core.Node{checkRow}},
 		}},
 	}
 }
