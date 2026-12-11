@@ -19,6 +19,9 @@ func TestReadmeScreenshots(t *testing.T) {
 		"docs/screenshots/menu.png",
 		"docs/screenshots/panel.png",
 		"docs/screenshots/settings.png",
+		"docs/assets/icon-1024.png",
+		"assets/Icon.png",
+		"docs/design-system.png",
 	} {
 		if !strings.Contains(text, path) {
 			t.Errorf("README.md does not embed %s", path)
