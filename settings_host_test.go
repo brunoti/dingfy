@@ -207,7 +207,13 @@ func TestHostSections(t *testing.T) {
 	t.Run("DING-1.AC-15: Given the server field is edited, then storage is unchanged until Return is pressed or focus leaves, and then holds the new server", func(t *testing.T) {
 		host := Host{Server: "https://hostsec-old.example", Topics: []string{"dingfy-hostsec"},
 			Auth: Auth{Mode: "token", Token: "tk_fake_hostsec"}}
-		app, m, _ := startDingfy(t, Config{Hosts: []Host{host}})
+		// Streaming baselines a changed server at once, so the fake must
+		// route the servers this test edits to before the app starts.
+		ok := func(*http.Request) (nsgotest.HTTPResponse, error) { return nsgotest.HTTPResponse{}, nil }
+		app, m, _ := startDingfy(t, Config{Hosts: []Host{host}}, func(h *harness) {
+			h.fake.answer("https://hostsec-new.example", ok)
+			h.fake.answer("https://hostsec-blur.example", ok)
+		})
 		settings, _ := settingsRoot(t, app, m)
 
 		if !hostSecHasExactText(settings, "Server") {

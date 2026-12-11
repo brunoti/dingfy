@@ -84,17 +84,26 @@ func TestSeams(t *testing.T) {
 		}
 	})
 
-	t.Run("DING-1.AC-3: Given one host on the fake ntfy and a manual clock, when the clock advances 30 s twice, then the fake has seen exactly three polls and no real interval was waited", func(t *testing.T) {
+	// Streaming seam: the fake sees one baseline poll (poll=1) and one
+	// stream connect, then nothing more however far the manual clock
+	// goes; the old three-polls-by-3-cycles arithmetic is gone with the
+	// poll cycle it counted.
+	t.Run("DING-1.AC-3: Given one host on the fake ntfy and a manual clock, when the clock advances 30 s twice, then the fake has seen one baseline poll and one stream and no real interval was waited", func(t *testing.T) {
 		began := time.Now()
 		host := Host{Server: "https://ntfy.example", Topics: []string{"alerts"}, Auth: Auth{Mode: "none"}}
 		app, m, fake := startDingfy(t, Config{Hosts: []Host{host}})
-		for polls := 1; polls <= 3; polls++ {
-			if polls > 1 {
+		for step := 0; step <= 2; step++ {
+			if step > 0 {
 				app.Advance(30 * time.Second)
-				waitCycles(t, app, m, int64(polls))
+				waitCycles(t, app, m, int64(step+1))
 			}
-			if got := len(fake.requests(host.Server)); got != polls {
-				t.Errorf("at %v on the clock the fake has seen %d polls, want %d", app.Clock.Now().Sub(harnessEpoch), got, polls)
+			reqs := fake.requests(host.Server)
+			if len(reqs) != 2 {
+				t.Errorf("at %v on the clock the fake has seen %d requests, want 2 (one baseline poll, one stream)", app.Clock.Now().Sub(harnessEpoch), len(reqs))
+				continue
+			}
+			if !strings.Contains(reqs[0].url, "poll=1") || !isStreamURL(reqs[1].url) {
+				t.Errorf("requests = %+v, want a poll=1 baseline then a stream", reqs)
 			}
 		}
 		if waited := time.Since(began); waited >= 30*time.Second {
@@ -105,32 +114,39 @@ func TestSeams(t *testing.T) {
 	// Deviation from the unit's wording: today's poller treats an HTTP 500
 	// as an answer, with no pause, so the failing host here has its requests
 	// fail, as an unreachable one does, which pauses it for 30 s.
-	t.Run("DING-1.AC-3: Given a host whose requests fail, then it is skipped until the manual clock passes its 30 s pause and polled again after it", func(t *testing.T) {
+	t.Run("DING-1.AC-3: Given a host whose requests fail beside a healthy one, then it is skipped until the manual clock passes its 30 s pause and baselined again after it, while the healthy host's stream is untouched", func(t *testing.T) {
 		failing := Host{Server: "https://down.example", Topics: []string{"alerts"}, Auth: Auth{Mode: "none"}}
 		healthy := Host{Server: "https://up.example", Topics: []string{"builds"}, Auth: Auth{Mode: "none"}}
-		// A 10 s interval puts two cycles inside the pause; the healthy host
-		// is polled in each, which shows the cycles ran.
 		app, m, fake := startDingfy(t, Config{Hosts: []Host{failing, healthy}}, func(h *harness) {
-			h.deps.interval = 10 * time.Second
 			h.fake.answer(failing.Server, func(*http.Request) (nsgotest.HTTPResponse, error) {
 				return nsgotest.HTTPResponse{}, errors.New("connection refused")
 			})
 		})
-		// Cycles end near 0, 10, 20 and 30 s; the pause runs from the failed
-		// poll at 0 s.
-		for i, wantFailing := range []int{1, 1, 1, 2} {
-			cycle := i + 1
-			if cycle > 1 {
-				app.Advance(10 * time.Second)
-				waitCycles(t, app, m, int64(cycle))
-			}
-			at := app.Clock.Now().Sub(harnessEpoch)
-			if got := len(fake.requests(failing.Server)); got != wantFailing {
-				t.Errorf("cycle %d, %v on the clock: the failing host was polled %d times, want %d", cycle, at, got, wantFailing)
-			}
-			if got := len(fake.requests(healthy.Server)); got != cycle {
-				t.Errorf("cycle %d, %v on the clock: the healthy host was polled %d times, want %d, once a cycle", cycle, at, got, cycle)
-			}
+		streamWaitFor(t, app, "Partial with one failed baseline", func() bool {
+			return m.status.GetUntracked() == "Partial — some hosts retrying" && m.retries.GetUntracked() == 1
+		})
+		if got := len(fake.requests(failing.Server)); got != 1 {
+			t.Errorf("the failing host was contacted %d times, want 1 (its failed baseline)", got)
+		}
+		if got := len(fake.requests(healthy.Server)); got != 2 {
+			t.Errorf("the healthy host was contacted %d times, want 2 (baseline + stream)", got)
+		}
+		// Inside the pause nothing is retried, and the healthy stream
+		// needs no further requests either way.
+		app.Advance(29 * time.Second)
+		waitCycles(t, app, m, 2)
+		if got := len(fake.requests(failing.Server)); got != 1 {
+			t.Errorf("29 s in, the failing host was contacted %d times, want still 1", got)
+		}
+		app.Advance(time.Second)
+		streamWaitFor(t, app, "the failing host's retry after its pause", func() bool {
+			return m.retries.GetUntracked() == 2
+		})
+		if got := len(fake.requests(failing.Server)); got != 2 {
+			t.Errorf("after the pause the failing host was contacted %d times, want 2", got)
+		}
+		if got := len(fake.requests(healthy.Server)); got != 2 {
+			t.Errorf("throughout, the healthy host was contacted %d times, want 2: its stream was never disturbed", got)
 		}
 	})
 

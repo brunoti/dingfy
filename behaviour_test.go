@@ -44,7 +44,10 @@ func TestBehaviour(t *testing.T) {
 		}
 	})
 
-	t.Run("DING-1.AC-2: Given hosts A and B where A answers HTTP 429 with Retry-After 90, when the clock advances 30 s three times, then B is polled on every cycle and A again only once 90 s have passed", func(t *testing.T) {
+	// Streaming seam: B baselines once and holds its stream (2 requests
+	// total, unchanged however far the clock goes); A is answered 429 at
+	// its baseline and only contacted again once 90 s have passed.
+	t.Run("DING-1.AC-2: Given hosts A and B where A answers HTTP 429 with Retry-After 90, when the clock advances 30 s three times, then B's stream stays open untouched and A is contacted again only once 90 s have passed", func(t *testing.T) {
 		a := Host{Server: "https://beh-a429.example", Topics: []string{"beh-a"}, Auth: Auth{Mode: "none"}}
 		b := Host{Server: "https://beh-b.example", Topics: []string{"beh-b"}, Auth: Auth{Mode: "none"}}
 		app, m, fake := startDingfy(t, Config{Hosts: []Host{a, b}}, func(h *harness) {
@@ -55,24 +58,29 @@ func TestBehaviour(t *testing.T) {
 				}, nil
 			})
 		})
-		// Cycle 1 ended as the app started, at 0 s: A got its 429 there.
-		wantA := []int{1, 1, 1, 2} // A is polled again only in the 90 s cycle.
-		for cycle := 1; cycle <= 4; cycle++ {
-			if cycle > 1 {
+		streamWaitFor(t, app, "Partial while A is paused", func() bool {
+			return m.status.GetUntracked() == "Partial — some hosts retrying"
+		})
+		wantA := []int{1, 1, 1, 2} // A is contacted again only at 90 s.
+		for step := 0; step <= 3; step++ {
+			if step > 0 {
 				app.Advance(30 * time.Second)
-				waitCycles(t, app, m, int64(cycle))
+				waitCycles(t, app, m, int64(step+1))
 			}
 			at := app.Clock.Now().Sub(harnessEpoch)
-			if got := len(fake.requests(a.Server)); got != wantA[cycle-1] {
-				t.Errorf("cycle %d, %v on the clock: host A was polled %d times, want %d", cycle, at, got, wantA[cycle-1])
+			if got := len(fake.requests(a.Server)); got != wantA[step] {
+				t.Errorf("%v on the clock: host A was contacted %d times, want %d", at, got, wantA[step])
 			}
-			if got := len(fake.requests(b.Server)); got != cycle {
-				t.Errorf("cycle %d, %v on the clock: host B was polled %d times, want %d, once a cycle", cycle, at, got, cycle)
+			if got := len(fake.requests(b.Server)); got != 2 {
+				t.Errorf("%v on the clock: host B was contacted %d times, want 2 (one baseline, one stream held open)", at, got)
 			}
 		}
 	})
 
-	t.Run("DING-1.AC-2: Given counts, cursors and a selection after two cycles, when the config changes, then counts are 0, the selection is the first topic of the first host and the next fetch is a first fetch (since= empty) whose messages are not notified", func(t *testing.T) {
+	// Streaming seam: the reset is observable as soon as the new config
+	// baselines (its first fetch, since= empty, stays silent); the
+	// following stream is a new session whose messages notify again.
+	t.Run("DING-1.AC-2: Given counts, cursors and a selection after a streamed message, when the config changes, then counts are 0, the selection is the first topic of the first host and the next fetch is a first fetch (since= empty) whose messages are not notified, while the stream after it notifies as a new session", func(t *testing.T) {
 		server := "https://beh-reset.example"
 		host := Host{Server: server, Topics: []string{"beh-one", "beh-two"}, Auth: Auth{Mode: "none"}}
 		keyOne, keyTwo := stateKey(server, "beh-one"), stateKey(server, "beh-two")
@@ -82,17 +90,17 @@ func TestBehaviour(t *testing.T) {
 				"old-2": behMessages("beh-one", "new-1"),
 			}))
 		})
-		// Cycle 2 (since=old-2) delivered one notified message.
+		// The gated stream (since=old-2) delivered one notified message.
 		app.Advance(30 * time.Second)
 		waitCycles(t, app, m, 2)
 		if got := m.count.GetUntracked(); got != 1 {
-			t.Fatalf("after two cycles the count is %d, want 1", got)
+			t.Fatalf("after the streamed message the count is %d, want 1", got)
 		}
 		if s := stateOf(keyOne); s.Count != 1 {
-			t.Fatalf("after two cycles the topic state is %+v, want a count of 1", s)
+			t.Fatalf("after the streamed message the topic state is %+v, want a count of 1", s)
 		}
 		if got := len(app.Notifications); got != 1 {
-			t.Fatalf("after two cycles %d notifications show, want 1", got)
+			t.Fatalf("after the streamed message %d notifications show, want 1", got)
 		}
 		app.Post(func() { m.selected.Set(keyTwo) })
 		app.Settle()
@@ -103,8 +111,13 @@ func TestBehaviour(t *testing.T) {
 		changed := host
 		changed.Auth = Auth{Mode: "token", Token: "tk_fake_reset"}
 		app.Post(func() { m.applyConfig(Config{Hosts: []Host{changed}}) })
-		app.Advance(30 * time.Second)
-		waitCycles(t, app, m, 3)
+		// The new generation baselines at once; wait for its poll=1
+		// request (the third overall) before asserting the reset, while
+		// its stream is still gated.
+		streamWaitFor(t, app, "the new config's baseline fetch", func() bool {
+			return len(fake.requests(server)) >= 3
+		})
+		app.Settle()
 
 		if got, want := m.selected.GetUntracked(), keyOne; got != want {
 			t.Errorf("after the config change the selection is %q, want the first topic %q", got, want)
@@ -118,8 +131,8 @@ func TestBehaviour(t *testing.T) {
 			}
 		}
 		reqs := fake.requests(server)
-		if len(reqs) != 3 {
-			t.Fatalf("the fake got %d requests, want 3, one a cycle: %+v", len(reqs), reqs)
+		if len(reqs) < 3 {
+			t.Fatalf("the fake got %d requests, want at least 3 (baseline, stream, new baseline): %+v", len(reqs), reqs)
 		}
 		if got, want := reqs[2].auth, "Bearer tk_fake_reset"; got != want {
 			t.Errorf("the fetch after the config change carried Authorization %q, want the changed config's %q", got, want)
@@ -127,8 +140,31 @@ func TestBehaviour(t *testing.T) {
 		if got := behSince(reqs[2]); got != "" {
 			t.Errorf("the fetch after the config change sent since=%q, want a first fetch (since= empty)", got)
 		}
+		if !strings.Contains(reqs[2].url, "poll=1") {
+			t.Errorf("the fetch after the config change went to %q, want the baseline poll (poll=1)", reqs[2].url)
+		}
 		if got := len(app.Notifications); got != 1 {
-			t.Errorf("after the config change %d notifications show, want still 1: the first fetch's messages are not notified", got)
+			t.Errorf("after the new baseline %d notifications show, want still 1: the first fetch's messages are not notified", got)
+		}
+
+		// The new session's stream (since=old-2 again, re-baselined) is
+		// gated one interval; releasing it notifies new-1 afresh.
+		app.Advance(30 * time.Second)
+		waitCycles(t, app, m, 3)
+		reqs = fake.requests(server)
+		if len(reqs) != 4 {
+			t.Fatalf("the fake got %d requests, want 4 (baseline, stream, baseline, stream): %+v", len(reqs), reqs)
+		}
+		if got := behSince(reqs[3]); got != "old-2" {
+			t.Errorf("the new session's stream opened with since=%q, want the re-baselined cursor %q", got, "old-2")
+		}
+		if got := m.count.GetUntracked(); got != 1 {
+			t.Errorf("after the new session's streamed message the count is %d, want 1", got)
+		}
+		if got := len(app.Notifications); got != 1 {
+			t.Errorf("after the new session's streamed message %d notifications show, want 1: new-1 carries the same dingfy ID as before, so it replaces that entry", got)
+		} else if got, want := app.Notifications[0].ID, "dingfy-"+shaKey(server, "new-1"); got != want {
+			t.Errorf("the notification ID = %q, want the re-notified new-1's %q", got, want)
 		}
 	})
 

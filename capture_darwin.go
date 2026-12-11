@@ -105,12 +105,21 @@ func captureIsLoopback(hostport string) bool {
 
 // captureFakeServer starts the one loopback fake ntfy every capture
 // run in this process polls: 200 with no message, so the panel reads
-// Connected and nothing is ever notified.
+// Connected and nothing is ever notified. Baseline polls (poll=1) answer
+// at once; streams (no poll=1, not Check Login's since=latest) hold open
+// until the poller goes away, as a real ntfy stream does.
 func captureFakeServer() string {
 	captureFakeOnce.Do(func() {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			captureLog("fake-ntfy", "path", r.URL.RequestURI())
 			w.WriteHeader(http.StatusOK)
+			q := r.URL.Query()
+			if q.Get("poll") == "" && q.Get("since") != "latest" {
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				<-r.Context().Done()
+			}
 		}))
 		captureFakeURL = srv.URL
 	})

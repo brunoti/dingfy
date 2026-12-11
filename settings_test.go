@@ -266,11 +266,13 @@ func TestSettings(t *testing.T) {
 		if got := m.count.GetUntracked(); got != 0 {
 			t.Errorf("after the next cycle the count is %d, want 0", got)
 		}
-		if reqs := fake.requests(to); len(reqs) != 1 || behSince(reqs[0]) != "" {
-			t.Errorf("the new server got %+v, want one first fetch (since= empty)", reqs)
+		// Streaming: the new server is baselined at once (one first fetch,
+		// since= empty, silent) and then streamed from that cursor.
+		if reqs := fake.requests(to); len(reqs) != 2 || behSince(reqs[0]) != "" || !strings.Contains(reqs[0].url, "poll=1") || behSince(reqs[1]) != "to-2" {
+			t.Errorf("the new server got %+v, want one first fetch (since= empty) then a stream since=to-2", reqs)
 		}
 		if got := len(fake.requests(from)); got != 2 {
-			t.Errorf("the old server was polled %d times, want 2, none after the change", got)
+			t.Errorf("the old server was contacted %d times, want 2 (baseline + stream), none after the change", got)
 		}
 		if got := len(app.Notifications); got != 1 {
 			t.Errorf("%d notifications show, want still 1: the first fetch's messages are not notified", got)
